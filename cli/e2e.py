@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drives the real app on a tablet emulator with real touches and checks the result through slatectl.
 
-  cli/e2e.py -s emulator-5590 [--shots DIR] [part ...]     parts: touch, find, look, sheets, widgets, today
+  cli/e2e.py -s emulator-5590 [--shots DIR] [part ...]     parts: touch, find, look, sheets, widgets, today, rotate
 It restores the layout and settings it found.
 """
 import json, os, re, signal, subprocess, sys, time
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 argv = sys.argv[1:]
 SER = argv[argv.index("-s") + 1] if "-s" in argv else None
 SHOTS = argv[argv.index("--shots") + 1] if "--shots" in argv else None
-ALL = ["touch", "find", "look", "sheets", "widgets", "today"]
+ALL = ["touch", "find", "look", "sheets", "widgets", "today", "rotate"]
 PARTS = [a for a in argv if a in ALL] or ALL
 bad = 0
 
@@ -236,6 +236,24 @@ def part_today():
         home(); check("Home closes it", named(ui(), "Battery widget") is None)
     finally:
         animations(True)
+
+
+def part_rotate():
+    """The Dock works right after the tablet is turned, without anything else moving first."""
+    def turn(n):
+        adb("shell", f"settings put system accelerometer_rotation 0; settings put system user_rotation {n}")
+        for _ in range(40):  # Android drops touches until the turn is over
+            if f"mCurrentRotation=ROTATION_{90 * n}\n" in adb("shell", "dumpsys window displays | grep -o 'mCurrentRotation=[A-Z_0-9]*'").replace("\r", ""): break
+            time.sleep(0.1)
+    try:
+        at = {}
+        for n in (1, 0):
+            turn(n); time.sleep(2.5); home(); at[n] = ui()["App Library"]
+        tap(at[0]); check("the App Library button works before turning", "A to Z" in ui()); home()
+        for n, wait in ((1, 1), (0, 1), (1, 2), (0, 2)):
+            turn(n); time.sleep(wait); tap(at[n]); check(f"and {wait} s after turning to {'portrait' if n else 'landscape'}", "A to Z" in ui()); home()
+    finally:
+        turn(0)
 
 
 try:

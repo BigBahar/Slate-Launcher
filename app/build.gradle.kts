@@ -13,8 +13,8 @@ android {
         applicationId = "com.bigbahar.slate"
         minSdk = 33 // RuntimeShader, used for the glass
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
     }
     // The key lives outside the repository. Without it a release build is left unsigned.
     val signing = File(System.getProperty("user.home"), ".config/slate/signing.properties")

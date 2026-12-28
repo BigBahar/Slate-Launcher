@@ -68,7 +68,7 @@ import kotlinx.coroutines.withContext
                 if (lost) pager.scrollToPage(n - 2)
             }
         }
-        LaunchedEffect(geo.side) { st.spots.clear(); st.menu = null }
+        LaunchedEffect(geo.side) { st.menu = null } // not st.spots: by now the turned screen has filled it, and nothing would fill it again
         DisposableEffect(st) {
             activity.onHome = st::goHome
             activity.go = { st.closeAll(); when (it) { "home" -> scope.launch { pager.animateScrollToPage(0) }; "today" -> { scope.launch { pager.scrollToPage(0) }; st.openToday() } "library" -> st.goLibrary(); "search" -> st.openSearch(); "edit" -> st.editing = true; "widgets" -> { st.addToToday = false; st.sheet = Sheet.WIDGETS }; "settings" -> st.sheet = Sheet.SETTINGS } }
