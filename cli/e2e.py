@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drives the real app on a tablet emulator with real touches and checks the result through slatectl.
 
-  cli/e2e.py -s emulator-5590 [--shots DIR] [part ...]     parts: touch, find, look, sheets, widgets, today, rotate
+  cli/e2e.py -s emulator-5590 [--shots DIR] [part ...]     parts: touch, find, look, sheets, widgets, today, rotate, over
 It restores the layout and settings it found.
 """
 import json, os, re, signal, subprocess, sys, time
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 argv = sys.argv[1:]
 SER = argv[argv.index("-s") + 1] if "-s" in argv else None
 SHOTS = argv[argv.index("--shots") + 1] if "--shots" in argv else None
-ALL = ["touch", "find", "look", "sheets", "widgets", "today", "rotate"]
+ALL = ["touch", "find", "look", "sheets", "widgets", "today", "rotate", "over"]
 PARTS = [a for a in argv if a in ALL] or ALL
 bad = 0
 
@@ -254,6 +254,40 @@ def part_rotate():
             turn(n); time.sleep(wait); tap(at[n]); check(f"and {wait} s after turning to {'portrait' if n else 'landscape'}", "A to Z" in ui()); home()
     finally:
         turn(0)
+
+
+def part_over():
+    """The Dock inside other apps, and the places where it must not be. Never calls ui(): uiautomator makes Android stop every accessibility service."""
+    def pull(): adb("shell", "input", "swipe", str(W // 2), str(H - bar - 5), str(W // 2), str(H - bar - 200), "250"); time.sleep(0.9)
+    def shown():
+        r = ctl("app-dock")
+        if not r["allowed"]: raise SystemExit("the layer is not running, so this check would prove nothing")
+        return r["open"]
+    app = next(x["app"] for x in ctl("apps")["apps"] if x["label"] == "Settings")
+    l = json.loads(EMPTY); l["dock"] = [app]; ctl("layout", "set", data=json.dumps(l))
+    for k, v in (("welcomed", "true"), ("appDock", "true"), ("dockRecents", "false")): ctl("settings", "set", k, v)
+    ctl("allow", "layer"); time.sleep(2)
+    m = re.search(r"type=mandatorySystemGestures frame=\[0,(\d+)\]\[\d+,%d\]" % H, adb("shell", "dumpsys", "window", "displays")); bar = H - int(m[1]); dp = int(re.findall(r"density: (\d+)", adb("shell", "wm", "density"))[-1]) / 160
+    try:
+        home(); pull(); check("not on the home screen", not shown()); home()
+        ctl("open", "Clock"); time.sleep(2); pull(); check("swiping up in an app shows the Dock", shown()); shot("over")
+        tap((W // 2, H // 4)); time.sleep(0.4); check("a tap beside it closes it and the app stays", not shown() and "deskclock" in top(), top())
+        pull(); was = shown(); adb("shell", "input", "keyevent", "BACK"); time.sleep(0.8); check("Back closes only the Dock", was and not shown() and "deskclock" in top(), top())
+        pull(); was = shown(); tap((W // 2, int(H - 72 * dp))); time.sleep(1.5); check("an app in it opens", was and "settings" in top() and not shown(), top())
+        ctl("open", "Clock"); time.sleep(1.5); pull(); was = shown(); adb("shell", "input", "keyevent", "POWER"); time.sleep(1.5); check("turning the screen off closes it", was and not shown())
+        adb("shell", "input", "keyevent", "WAKEUP"); time.sleep(1); locked = "isKeyguardShowing=true" in adb("shell", "dumpsys window | grep isKeyguardShowing")
+        if locked: pull(); check("not on the lock screen", not shown())
+        else: print("skip not on the lock screen: this emulator has none")
+        adb("shell", "wm", "dismiss-keyguard"); time.sleep(1); pull(); check("and it is back after unlocking", shown()); adb("shell", "input", "keyevent", "BACK"); time.sleep(0.6)
+        adb("shell", "settings put system accelerometer_rotation 0; settings put system user_rotation 1"); time.sleep(3)
+        adb("shell", "input", "swipe", str(H // 2), str(W - bar - 5), str(H // 2), str(W - bar - 200), "250"); time.sleep(0.9); check("it works after turning the tablet", shown()); adb("shell", "input", "keyevent", "BACK"); adb("shell", "settings put system user_rotation 0"); time.sleep(2.5)
+        have = adb("shell", "pm", "list", "packages"); other = next((x for x in ("com.bigbahar.kiosklauncher", "com.google.android.apps.nexuslauncher", "com.android.launcher3") if x in have), None)
+        if other:
+            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", other); time.sleep(1); pull(); check("not when another home app is in charge", not shown())
+            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", "com.bigbahar.slate"); time.sleep(1)
+        else: print("skip another home app: none installed")
+    finally:
+        adb("shell", "settings put system user_rotation 0"); ctl("allow", "layer", "--remove")
 
 
 try:

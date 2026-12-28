@@ -361,6 +361,11 @@ private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getS
         Panel {
             SwitchRow("Recent apps in the Dock", null, s.dockRecents) { v -> Home.change { it.copy(dockRecents = v) } }
             SwitchRow("App Library in the Dock", null, s.dockLibrary) { v -> Home.change { it.copy(dockLibrary = v) } }
+            if (SystemLayer.now != null) SwitchRow("Dock inside other apps", "Swipe up from just above the bottom edge", s.appDock) { v -> Home.change { it.copy(appDock = v) } }
+            else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 18.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Words("Dock inside other apps"); Words("Turn on Slate over other apps under Installed apps. If it is grey: App info, the menu at the top, Allow restricted settings", size = 13.sp, color = LocalInk.current.soft) }
+                PushButton("Allow") { activity.startActivity(Intent(Android.ACTION_ACCESSIBILITY_SETTINGS)) }
+            }
             if (Badges.allowed) SwitchRow("Notification counts on icons", null, s.badges) { v -> Home.change { it.copy(badges = v) } }
             else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 18.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Words("Notification counts on icons"); Words("If the switch is grey: App info, the menu at the top, Allow restricted settings", size = 13.sp, color = LocalInk.current.soft) }

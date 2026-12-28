@@ -68,6 +68,7 @@ slatectl layout get > layout.json
 | Look around | `status` `apps` `library` `search` `shortcuts` `open` `app-info` `open-setting` `web` |
 | Arrange | `place` `move` `remove` `layout` `folder-add` `folder-rename` `folder-order` `folder-out` `dock-add` `dock-remove` `page-move` `page-hide` |
 | Widgets | `widgets` `widget-add` `widget-size` `widget-setup` `widget-stack` `widget-unstack` `stack-order` `today-move` `weather` `photos` `calendar` `badges` |
+| Dock over other apps | `allow layer` `app-dock` |
 | Set up | `go` `allow` `settings` `wallpaper` `home-app` `uninstall` `check-update` `backup` `restore` |
 | Develop | `build` `install` `release` |
 

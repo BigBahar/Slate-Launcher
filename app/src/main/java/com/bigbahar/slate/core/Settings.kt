@@ -15,6 +15,8 @@ data class Settings(
     val dockRecents: Boolean = true,
     val dockLibrary: Boolean = true,
     val solidGlass: Boolean = false,
+    /** The Dock can be pulled up inside other apps, once the accessibility permission is given. */
+    val appDock: Boolean = true,
     val newAppsHome: Boolean = true,
     val autoUpdate: Boolean = true,
     /** Numbers on icons for waiting notifications. */
@@ -37,6 +39,7 @@ data class Settings(
             "largeIcons" -> copy(largeIcons = bool())
             "dockRecents" -> copy(dockRecents = bool())
             "dockLibrary" -> copy(dockLibrary = bool())
+            "appDock" -> copy(appDock = bool())
             "solidGlass" -> copy(solidGlass = bool())
             "newAppsHome" -> copy(newAppsHome = bool())
             "welcomed" -> copy(welcomed = bool())

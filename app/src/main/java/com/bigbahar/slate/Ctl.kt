@@ -137,6 +137,14 @@ class Ctl : BroadcastReceiver() {
             }
             "calendar" -> { check(Live.calendarAllowed) { "Slate may not read the calendar. Run: slatectl allow calendar" }
                 r.put("events", JSONArray(Live.agenda().map { JSONObject().put("title", it.title).put("begin", it.begin).put("end", it.end).put("allDay", it.allDay) })) }
+            "app-dock" -> main {
+                val l = SystemLayer.now
+                when (s("do")) {
+                    "show" -> { checkNotNull(l) { "Slate may not draw over other apps yet. Run: slatectl allow layer" }; check(l.show()) { "The Dock shows only inside another app, while the tablet is unlocked, Slate is the home app and the setting appDock is on" } }
+                    "hide" -> l?.close()
+                }
+                r.put("allowed", l != null).put("on", Home.settings.appDock).put("open", l?.open == true)
+            }
             "badges" -> main { r.put("allowed", Badges.allowed).put("counts", JSONObject(Badges.counts as Map<*, *>)) }
             "app-info" -> main { check(Find.info(Home.apps.getValue(app()))) { "It could not be opened" } }
             "uninstall" -> main { val x = Home.apps.getValue(app()); check(Find.canUninstall(x)) { "${x.label} came with the tablet and cannot be uninstalled" }; c.startActivity(Find.uninstall(x)) }

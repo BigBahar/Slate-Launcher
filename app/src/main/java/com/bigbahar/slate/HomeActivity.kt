@@ -39,7 +39,7 @@ class HomeActivity : ComponentActivity() {
         if (i.hasCategory(Intent.CATEGORY_HOME)) onHome()
     }
 
-    override fun onStop() { super.onStop(); visible = false; Widgets.stop(); Live.stop(this) }
+    override fun onStop() { super.onStop(); if (now === this) visible = false; SystemLayer.now?.sync(); Widgets.stop(); Live.stop(this) }
     override fun onDestroy() { super.onDestroy(); if (now === this) now = null }
     companion object {
         const val ASK = 41
@@ -49,7 +49,7 @@ class HomeActivity : ComponentActivity() {
 
     private var checked = 0L
     override fun onResume() {
-        super.onResume(); visible = true; now = this; Live.tick(); com.bigbahar.slate.ui.Motion.read(this)
+        super.onResume(); visible = true; now = this; SystemLayer.now?.sync(); Live.tick(); com.bigbahar.slate.ui.Motion.read(this)
         val now = System.currentTimeMillis()
         if (now - checked > 3600_000L) { checked = now; Thread { Updater.check(install = false) }.start() }
     }

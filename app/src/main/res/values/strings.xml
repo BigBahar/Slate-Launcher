@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="layer">Shows Slate’s Dock on top of other apps when you swipe up from just above the bottom edge. Slate does not read what is on the screen.</string>
+</resources>

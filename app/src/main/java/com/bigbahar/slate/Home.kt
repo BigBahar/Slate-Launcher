@@ -87,7 +87,7 @@ object Home {
         disk.execute { runCatching { file.save(next) }.onFailure { Log.e("Slate", "layout not saved", it) } }
     }
 
-    fun change(f: (Settings) -> Settings) { settings = f(settings); val s = settings; write("settings.json") { json.encodeToString(Settings.serializer(), s) } }
+    fun change(f: (Settings) -> Settings) { settings = f(settings); val s = settings; SystemLayer.now?.sync(); write("settings.json") { json.encodeToString(Settings.serializer(), s) } }
 
     fun settingsJson(s: Settings = settings) = json.encodeToString(Settings.serializer(), s)
     fun settingsFrom(text: String) = json.decodeFromString(Settings.serializer(), text)

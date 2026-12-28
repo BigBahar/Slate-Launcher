@@ -161,9 +161,22 @@ def allow(a):
         adb(a, "shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "allow" if want else "default")
     elif a.what == "badges":
         adb(a, "shell", "cmd", "notification", "allow_listener" if want else "disallow_listener", f"{PKG}/{PKG}.Badges")
+    elif a.what == "layer":
+        # Other apps' accessibility services share this list, so only Slate's entry changes.
+        me = f"{PKG}/{PKG}.SystemLayer"; key = ("shell", "settings")
+        on = [x for x in adb(a, *key, "get", "secure", "enabled_accessibility_services").strip().split(":") if x and x != "null" and x != me] + ([me] if want else [])
+        if on:
+            adb(a, *key, "put", "secure", "enabled_accessibility_services", ":".join(on)); adb(a, *key, "put", "secure", "accessibility_enabled", "1")
+        else:
+            adb(a, *key, "delete", "secure", "enabled_accessibility_services"); adb(a, *key, "put", "secure", "accessibility_enabled", "0")
     else:
         adb(a, "shell", "appwidget", "grantbind" if want else "revokebind", "--package", PKG, "--user", "0")
     show(a, {a.what: want}, f"{a.what} {'allowed' if want else 'no longer allowed'}")
+
+
+def app_dock(a):
+    r = call(a, "app-dock", do=a.do)
+    show(a, r, f"allowed: {'yes' if r['allowed'] else 'no (slatectl allow layer)'}\nsetting appDock: {'on' if r['on'] else 'off'}\non screen: {'yes' if r['open'] else 'no'}")
 
 
 def weather(a):
@@ -330,7 +343,8 @@ def main():
     add("photos", photos, "Pictures in the Photos widget", "photos add beach.jpg", arg("what", choices=["list", "add", "clear"]), arg("pictures", nargs="*"))
     add("calendar", calendar, "What the Calendar widget reads: the next 7 days", "calendar --json")
     add("badges", badges, "Waiting notifications for each app", "badges --json")
-    add("allow", allow, "Give Slate a permission without touching the tablet, or --remove it", "allow calendar", arg("what", choices=["calendar", "contacts", "badges", "widgets", "updates"]), arg("--remove", action="store_true"))
+    add("allow", allow, "Give Slate a permission without touching the tablet, or --remove it", "allow calendar", arg("what", choices=["calendar", "contacts", "badges", "widgets", "updates", "layer"]), arg("--remove", action="store_true"))
+    add("app-dock", app_dock, "The Dock on top of the app that is open (needs: allow layer)", "app-dock show", arg("do", nargs="?", default="status", choices=["status", "show", "hide"]))
     add("go", go, "Show a part of the home screen", "go today", arg("where", choices=["home", "today", "library", "search", "edit", "widgets", "settings"]))
     add("folder-add", lambda a: edit(a, "folder-add", app=a.app, onto=a.onto, name=a.name), "Put an app into a folder, or on an app to make one", "folder-add Maps Clock --name Tools", arg("app"), arg("onto"), arg("--name"))
     add("folder-rename", lambda a: edit(a, "folder-rename", item=a.folder, name=a.name), "Rename a folder", "folder-rename Tools Travel", arg("folder"), arg("name"))

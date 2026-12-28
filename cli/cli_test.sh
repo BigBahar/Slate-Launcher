@@ -19,7 +19,7 @@ ok "second app" c folder-add Clock Travel; ok folder-order c folder-order Travel
 ok dock-remove c dock-remove Maps; has "Dock empty" "not l['dock']"
 ok "place Photos" c place Photos 2 0 0; ok page-move c page-move 2 0; ok page-hide c page-hide 1; ok "page-hide --show" c page-hide 1 --show; ok remove c remove Photos
 ok library c library --json; ok search c search "12*(3+4)" --json; grep -q 84 "$T/out" || { bad=$((bad+1)); echo "FAIL sum"; }
-for kv in look=dark tone=dark tintHue=120 tintSaturation=0.5 largeIcons=true dockRecents=false dockLibrary=false solidGlass=true newAppsHome=false autoUpdate=false; do
+for kv in look=dark tone=dark tintHue=120 tintSaturation=0.5 largeIcons=true dockRecents=false dockLibrary=false solidGlass=true appDock=false newAppsHome=false autoUpdate=false; do
   ok "settings $kv" c settings set "${kv%=*}" "${kv#*=}"; c settings get --json | grep -q "\"${kv%=*}\"" || { bad=$((bad+1)); echo "FAIL ${kv%=*} not shown"; }; done
 c layout set "$T/empty.json" >/dev/null; adb -s "$S" exec-out screencap -p > "$T/pic.png"
 ok widgets c widgets --json; ok widget-add c widget-add clock 0 0 0; ok "widget-add battery" c widget-add battery 0 3 0; ok "widget-add --today" c widget-add clock --today; ok "today weather" c widget-add weather --today --size M
@@ -42,6 +42,8 @@ for kv in badges=false fahrenheit=true; do ok "settings $kv" c settings set "${k
 ok "library --az" c library --az; ok shortcuts c shortcuts Clock --json; no "check-update from a dead address" c check-update --url http://127.0.0.1:9/x; c check-update --url "" >/dev/null 2>&1
 ok "search shortcuts" c search alarm --json; grep -qi '"shortcuts": \[$' "$T/out" || { bad=$((bad+1)); echo "FAIL search finds no app shortcut"; }
 top() { n=$((n+1)); sleep 2; adb -s "$S" shell "dumpsys activity activities 2>/dev/null | grep -m1 topResumed" | grep -qi "$1" || { bad=$((bad+1)); echo "FAIL $1 is not on screen"; }; }
+c settings set appDock true >/dev/null; ok "allow layer" c allow layer; c go home >/dev/null; sleep 2; no "app-dock show at home" c app-dock show; c open Clock >/dev/null; sleep 2; ok "app-dock show" c app-dock show; ok app-dock c app-dock --json; grep -q '"open": true' "$T/out" || { bad=$((bad+1)); echo "FAIL the Dock is not open"; }
+ok "app-dock hide" c app-dock hide; ok "allow layer --remove" c allow layer --remove; sleep 1; no "app-dock show without permission" c app-dock show; adb -s "$S" shell input keyevent HOME
 ok home-app c home-app; ok open c open Settings; top settings; ok "open from another app" c open Clock; top clock; ok app-info c app-info Clock; top settings
 ok open-setting c open-setting Bluetooth; ok "shortcuts --open" c shortcuts Clock --open "New timer"; top clock; ok web c web slate; ok "home-app --choose" c home-app --choose; adb -s "$S" shell input keyevent HOME
 ok "backup to stdout" c backup; ok "restore from stdin" bash -c "./slatectl restore - -s $S < $T/keep.json"
