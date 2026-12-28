@@ -1,0 +1,45 @@
+package com.bigbahar.slate.core
+
+import kotlinx.serialization.Serializable
+
+enum class Look { DEFAULT, DARK, CLEAR, TINTED }
+enum class Tone { AUTO, LIGHT, DARK }
+
+@Serializable
+data class Settings(
+    val look: Look = Look.DEFAULT,
+    val tone: Tone = Tone.AUTO,
+    val tintHue: Float = 215f,
+    val tintSaturation: Float = 0.6f,
+    val largeIcons: Boolean = false,
+    val dockRecents: Boolean = true,
+    val dockLibrary: Boolean = true,
+    val solidGlass: Boolean = false,
+    val newAppsHome: Boolean = true,
+    val autoUpdate: Boolean = true,
+    /** The first-run setup was finished. */
+    val welcomed: Boolean = false,
+) {
+    /** Changes one setting by name, as the command line does. Throws with the allowed values when it cannot. */
+    fun set(name: String, value: String): Settings {
+        fun bool() = value.toBooleanStrictOrNull() ?: throw IllegalArgumentException("$name must be true or false")
+        fun num(max: Float) = value.toFloatOrNull()?.takeIf { it in 0f..max } ?: throw IllegalArgumentException("$name must be 0 to $max")
+        return when (name) {
+            "look" -> copy(look = pick(name, value))
+            "tone" -> copy(tone = pick(name, value))
+            "tintHue" -> copy(tintHue = num(360f))
+            "tintSaturation" -> copy(tintSaturation = num(1f))
+            "largeIcons" -> copy(largeIcons = bool())
+            "dockRecents" -> copy(dockRecents = bool())
+            "dockLibrary" -> copy(dockLibrary = bool())
+            "solidGlass" -> copy(solidGlass = bool())
+            "newAppsHome" -> copy(newAppsHome = bool())
+            "welcomed" -> copy(welcomed = bool())
+            "autoUpdate" -> copy(autoUpdate = bool())
+            else -> throw IllegalArgumentException("Unknown setting $name")
+        }
+    }
+
+    private inline fun <reified E : Enum<E>> pick(name: String, value: String): E = enumValues<E>().firstOrNull { it.name.equals(value, true) }
+        ?: throw IllegalArgumentException("$name must be one of ${enumValues<E>().joinToString { it.name.lowercase() }}")
+}

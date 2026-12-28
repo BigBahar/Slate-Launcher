@@ -1,0 +1,327 @@
+package com.bigbahar.slate.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import com.bigbahar.slate.Home
+import com.bigbahar.slate.core.*
+import com.bigbahar.slate.core.Layout as Desk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/** Something a finger can land on. */
+sealed interface Spot {
+    val app: String?
+    data class OnPage(val id: String) : Spot { override val app get() = (Home.layout.items[id] as? AppItem)?.app }
+    data class InDock(override val app: String) : Spot
+    data class Recent(override val app: String) : Spot
+    data class InFolder(val folder: String, override val app: String) : Spot
+    data class InLibrary(override val app: String, val group: String) : Spot
+    data object LibraryButton : Spot { override val app: String? = null }
+}
+
+sealed interface Drop {
+    data class Cell(val pos: Pos) : Drop
+    data class Into(val id: String) : Drop
+    data class Dock(val index: Int) : Drop
+    data class Slot(val index: Int) : Drop
+}
+
+class Drag(val from: Spot, val item: Item?, val start: Rect, val grab: Offset, at: Offset) {
+    var at by mutableStateOf(at)
+    val topLeft get() = at - grab
+    val centre get() = topLeft + Offset(start.width / 2, start.height / 2)
+}
+
+enum class Sheet { WELCOME, CUSTOMIZE, PAGES, SETTINGS, PICK_COLOUR }
+
+/** Where everything goes, in pixels from the top left of the screen. */
+class Geo(val screen: Size, val density: Float, val top: Float, val bottom: Float, val rtl: Boolean, val large: Boolean) {
+    val side = if (screen.width >= screen.height) Side.LAND else Side.PORT
+    private fun dp(v: Float) = v * density
+    val dockHeight = dp(92f)
+    val dockTop = screen.height - bottom - dp(14f) - dockHeight
+    val dotsTop = dockTop - dp(34f)
+    private val marginX = if (side == Side.LAND) screen.width * 0.055f else screen.width * 0.05f
+    val grid = Rect(marginX, top + dp(30f), screen.width - marginX, dotsTop - dp(4f))
+    val cell = Size(grid.width / side.cols, grid.height / side.rows)
+    val icon = if (large) minOf(cell.width * 0.66f, cell.height * 0.80f, dp(98f)) else minOf(cell.width * 0.54f, (cell.height - dp(24f)) * 0.78f, dp(78f))
+
+    fun rect(p: Pos, w: Int, h: Int): Rect {
+        val x = if (rtl) side.cols - p.x - w else p.x
+        return Rect(Offset(grid.left + x * cell.width, grid.top + p.y * cell.height), Size(w * cell.width, h * cell.height))
+    }
+    /** The picture part of a one-cell item. */
+    fun iconRect(p: Pos): Rect = rect(p, 1, 1).let { Rect(Offset(it.center.x - icon / 2, it.top + iconTop), Size(icon, icon)) }
+    val iconTop = if (large) (cell.height - icon) / 2 else (cell.height - icon - dp(24f)) / 2
+
+    fun cellAt(centre: Offset, w: Int, h: Int, page: Int): Pos {
+        val x = ((centre.x - grid.left) / cell.width - (w - 1) / 2f).toInt().coerceIn(0, side.cols - w)
+        val y = ((centre.y - grid.top) / cell.height - (h - 1) / 2f).toInt().coerceIn(0, side.rows - h)
+        return Pos(page, if (rtl) side.cols - x - w else x, y)
+    }
+}
+
+@Stable
+class HomeState(private val scope: CoroutineScope, private val haptic: HapticFeedback, val context: android.content.Context) {
+    lateinit var geo: Geo
+    lateinit var pager: PagerState
+    var side by mutableStateOf(Side.LAND)
+
+    var editing by mutableStateOf(false)
+    var folder by mutableStateOf<String?>(null)
+    var renaming by mutableStateOf(false)
+    var menu by mutableStateOf<Pair<Spot, Rect>?>(null)
+    var sheet by mutableStateOf<Sheet?>(null)
+    var pressed by mutableStateOf<Spot?>(null)
+    var drag by mutableStateOf<Drag?>(null)
+    var drop by mutableStateOf<Drop?>(null)
+    var preview by mutableStateOf<Desk?>(null)
+    /** The icon flying to its place after a drop, and the item it will be. */
+    var landing by mutableStateOf<Pair<Spot, Drag>?>(null)
+    val landingAt = Animatable(Offset.Zero, Offset.VectorConverter)
+    var searching by mutableStateOf(false)
+    val pull = Animatable(0f)
+    var folderRect = Rect.Zero
+    var launch: (Spot, Rect) -> Unit = { _, _ -> }
+    private var dwell: Job? = null
+
+    val spots = HashMap<Spot, Rect>()
+    val desk get() = preview ?: Home.layout
+    val pages get() = Home.layout.visiblePages(side)
+    /** A blank page is offered at the end while something is being dragged. */
+    val slots get() = pages.map { it as Int? } + (if (drag != null && drag?.from !is Spot.Recent) listOf(Home.layout.pages(side)) else emptyList()) + null
+    val pageNow get() = slots.getOrNull(pager.currentPage)
+    val onLibrary get() = pager.currentPage >= slots.lastIndex
+    val busy get() = menu != null || sheet != null || searching
+
+    /** The item that must not be drawn on the page because it is under the finger or flying home. */
+    fun lifted(s: Spot) = drag?.let { it.from == s || s is Spot.OnPage && s.id == liftedId(it) } == true || landing?.first == s
+    private fun liftedId(d: Drag) = (d.from as? Spot.OnPage)?.id ?: "i${Home.layout.nextId}"
+
+    fun hit(p: Offset): Spot? {
+        fun find(f: (Spot) -> Boolean) = spots.entries.firstOrNull { (s, r) -> f(s) && r.contains(p) }?.key
+        folder?.let { id -> return find { it is Spot.InFolder && it.folder == id } }
+        return find { it is Spot.InDock || it is Spot.Recent || it is Spot.LibraryButton } ?: if (onLibrary) find { it is Spot.InLibrary } else find { it is Spot.OnPage }
+    }
+
+    fun closeAll(): Boolean {
+        val any = menu != null || sheet != null || searching || folder != null || editing
+        menu = null; sheet = null; folder = null; renaming = false; editing = false; closeSearch()
+        return any
+    }
+
+    /** Back closes one thing at a time. */
+    fun back() {
+        when {
+            menu != null -> menu = null
+            sheet == Sheet.PICK_COLOUR -> sheet = Sheet.CUSTOMIZE
+            sheet != null -> sheet = null
+            searching -> closeSearch()
+            folder != null -> { folder = null; renaming = false }
+            editing -> editing = false
+            pager.currentPage != 0 -> scope.launch { pager.animateScrollToPage(0) }
+        }
+    }
+
+    fun goHome() { if (!closeAll()) scope.launch { pager.animateScrollToPage(0) } }
+    fun goLibrary() { folder = null; scope.launch { pager.animateScrollToPage(slots.lastIndex) } }
+    fun openSearch() { searching = true; scope.launch { pull.animateTo(1f, calm(0.3f)) } }
+    fun closeSearch() { searching = false; scope.launch { pull.animateTo(0f, calm(0.25f)) } }
+
+    fun tap(s: Spot?) {
+        when {
+            s is Spot.LibraryButton -> goLibrary()
+            s is Spot.OnPage && Home.layout.items[s.id] is FolderItem -> folder = s.id
+            s?.app != null && !editing -> launch(s, spots[s] ?: Rect.Zero)
+            s == null && folder != null -> { folder = null; renaming = false }
+            s == null && editing -> editing = false
+        }
+    }
+
+    fun hold(s: Spot?) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (s == null) { if (folder == null && !onLibrary) editing = true }
+        else if (!editing && s != Spot.LibraryButton) menu = s to (spots[s] ?: Rect.Zero)
+    }
+
+    // --- dragging ---
+
+    fun lift(s: Spot, finger: Offset) {
+        val r = spots[s] ?: return
+        menu = null
+        if (s is Spot.Recent || s is Spot.LibraryButton) return
+        haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+        val item = (s as? Spot.OnPage)?.let { Home.layout.items[it.id] }
+        val from = if (s is Spot.InLibrary) pages.size - 1 else null
+        drag = Drag(s, item, r, finger - r.topLeft, finger); landing = null
+        editing = true
+        if (from != null) scope.launch { pager.animateScrollToPage(from.coerceAtLeast(0)) }
+    }
+
+    fun carry(finger: Offset) {
+        val d = drag ?: return
+        d.at = finger
+        if (d.from is Spot.InFolder && folder != null && !folderRect.inflate(24 * geo.density).contains(d.centre)) { folder = null; renaming = false }
+        val next = target(d)
+        if (next == drop) return
+        drop = next; dwell?.cancel()
+        if (next is Drop.Into) { preview = null; haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); return }
+        // Others make room only when the finger rests, so the page does not churn on the way past.
+        dwell = scope.launch { kotlinx.coroutines.delay(180); preview = next?.let { result(d, it) } }
+    }
+
+    private fun target(d: Drag): Drop? {
+        val c = d.centre; val app = d.from.app
+        if (folder != null) {
+            val f = d.from as? Spot.InFolder ?: return null
+            val list = (Home.layout.items[f.folder] as? FolderItem)?.apps ?: return null
+            val near = list.filter { it != f.app }.minByOrNull { a -> spots[Spot.InFolder(f.folder, a)]?.let { (it.center - c).getDistanceSquared() } ?: Float.MAX_VALUE } ?: return null
+            return Drop.Slot(list.indexOf(near))
+        }
+        if (app != null && c.y > geo.dockTop - 10 * geo.density) {
+            val before = Home.layout.dock.filter { it != app }.count { a -> spots[Spot.InDock(a)]?.let { if (geo.rtl) it.center.x > c.x else it.center.x < c.x } == true }
+            return Drop.Dock(before)
+        }
+        val page = pageNow ?: return null
+        val (w, h) = (d.item as? WidgetItem)?.let { minOf(it.size.w, geo.side.cols) to it.size.h } ?: (1 to 1)
+        val cell = geo.cellAt(c, w, h, page)
+        if (app != null) {
+            val under = Home.layout.itemAt(side, page, cell.x, cell.y)
+            if (under != null && under != (d.from as? Spot.OnPage)?.id && Home.layout.items[under] !is WidgetItem && (geo.iconRect(cell).center - c).getDistance() < geo.icon * 0.36f) return Drop.Into(under)
+        }
+        return Drop.Cell(cell)
+    }
+
+    /** The layout after letting go. The preview and the real drop both come from here, so they cannot differ. */
+    private fun result(d: Drag, t: Drop): Desk {
+        val l = Home.layout; val app = d.from.app; val id = (d.from as? Spot.OnPage)?.id
+        return when (t) {
+            is Drop.Slot -> (d.from as Spot.InFolder).let { f -> l.setFolder(f.folder, ((l.items[f.folder] as FolderItem).apps - f.app).toMutableList().apply { add(t.index.coerceIn(0, size), f.app) }) }
+            is Drop.Dock -> l.toDock(app ?: return l, t.index, id ?: (d.from as? Spot.InFolder)?.folder)
+            is Drop.Into -> if (app == null) l else l.intoFolder(app, t.id, id ?: (d.from as? Spot.InFolder)?.folder, folderName(app, t.id))
+            is Drop.Cell -> when (val f = d.from) {
+                is Spot.OnPage -> l.move(f.id, side, t.pos)
+                is Spot.InFolder -> l.outOfFolder(f.folder, f.app, side, t.pos)
+                is Spot.InDock -> l.undock(f.app).addApp(f.app, side, t.pos)
+                // Already on a page: move that one instead of making a second.
+                is Spot.InLibrary -> l.items.values.firstOrNull { it is AppItem && it.app == f.app }?.let { l.move(it.id, side, t.pos) } ?: l.addApp(f.app, side, t.pos)
+                else -> l
+            }
+        }
+    }
+
+    private fun folderName(a: String, onto: String): String {
+        val b = (Home.layout.items[onto] as? AppItem)?.app
+        val names = listOfNotNull(a, b).mapNotNull { Home.apps[it]?.let { x -> Library.category(x.meta) } }.distinct()
+        return names.singleOrNull()?.takeIf { it != "Other" } ?: "Folder"
+    }
+
+    fun release(keep: Boolean) {
+        val d = drag ?: return
+        dwell?.cancel()
+        val t = if (keep) target(d) else null
+        val id = liftedId(d); val app = d.from.app
+        if (t != null) Home.edit { result(d, t) }
+        val l = Home.layout
+        val spot = when (t) {
+            is Drop.Dock -> Spot.InDock(app!!)
+            is Drop.Cell -> Spot.OnPage(if (d.from is Spot.InLibrary) l.items.values.firstOrNull { it is AppItem && it.app == app }?.id ?: id else id)
+            is Drop.Into -> null
+            else -> d.from
+        }
+        val end = when (t) {
+            is Drop.Cell -> l.positions(side)[(spot as Spot.OnPage).id]?.let { p -> if (d.item is WidgetItem) l.span(spot.id, side).let { geo.rect(p, it.first, it.second) } else geo.iconRect(p) }
+            is Drop.Into -> l.positions(side)[t.id]?.let(geo::iconRect)
+            is Drop.Dock, is Drop.Slot -> null
+            else -> d.start
+        }
+        val was = d.topLeft
+        drag = null; drop = null; preview = null
+        val from = spot ?: return // it went into a folder, whose own picture now shows it
+        landing = from to d
+        scope.launch {
+            landingAt.snapTo(was)
+            if (end == null) repeat(2) { withFrameNanos {} }
+            val to = (end ?: spots[from])?.topLeft
+            if (to != null) landingAt.animateTo(to, lively(0.3f))
+            if (landing?.second === d) landing = null
+        }
+    }
+
+    suspend fun PointerInputScope.gestures(hold: Long, slop: Float) = awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        // A button, or a page that is still moving, already took this touch.
+        if (down.isConsumed || busy) return@awaitEachGesture
+        val spot = hit(down.position); val now = editing && spot != null && spot !is Spot.LibraryButton && spot !is Spot.Recent
+        pressed = spot
+        val what = withTimeoutOrNull(if (now) Long.MAX_VALUE / 4 else hold) {
+            while (true) {
+                val e = awaitPointerEvent(if (now) PointerEventPass.Initial else PointerEventPass.Main)
+                val c = e.changes.firstOrNull { it.id == down.id }
+                if (c == null || e.changes.count { it.pressed } > 1) return@withTimeoutOrNull Act.NOTHING
+                if (!c.pressed) return@withTimeoutOrNull if (c.isConsumed) Act.NOTHING else Act.TAP
+                val m = c.position - down.position
+                if (now) { if (m.getDistance() > slop) { c.consume(); return@withTimeoutOrNull Act.DRAG } }
+                else if (c.isConsumed) return@withTimeoutOrNull Act.NOTHING
+                else if (m.getDistance() > slop) return@withTimeoutOrNull if (m.y > 0 && m.y > 1.5f * abs(m.x) && folder == null && !editing && !onLibrary) Act.PULL else if (abs(m.x) > abs(m.y)) continue else Act.NOTHING
+            }
+            @Suppress("UNREACHABLE_CODE") Act.NOTHING
+        }
+        pressed = null
+        when (what) {
+            Act.TAP -> tap(spot)
+            Act.DRAG -> { lift(spot!!, down.position); follow(down.id) }
+            Act.PULL -> pullSearch(down, slop)
+            null -> {
+                hold(spot)
+                // The menu stays while the finger is still; moving on picks the icon up.
+                while (true) {
+                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    c.consume()
+                    if (!c.pressed) break
+                    if (spot != null && spot !is Spot.LibraryButton && (c.position - down.position).getDistance() > slop * 1.5f) { lift(spot, down.position); if (drag != null) follow(down.id); break }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private enum class Act { TAP, DRAG, PULL, NOTHING }
+
+    private suspend fun AwaitPointerEventScope.follow(id: PointerId) {
+        var ok = false
+        try {
+            while (true) {
+                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == id } ?: break
+                c.consume(); carry(c.position)
+                if (!c.pressed) { ok = true; break }
+            }
+        } finally { release(ok) }
+    }
+
+    private suspend fun AwaitPointerEventScope.pullSearch(down: PointerInputChange, slop: Float) {
+        val speed = VelocityTracker(); val reach = 150 * geo.density; var done = false
+        try {
+            while (true) {
+                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                speed.addPosition(c.uptimeMillis, c.position); c.consume()
+                val f = ((c.position.y - down.position.y - slop) / reach).coerceIn(0f, 1.15f)
+                scope.launch { pull.snapTo(f) }
+                if (!c.pressed) { val v = speed.calculateVelocity().y; done = v > 300 * geo.density / 2 || v > -200 && f > 0.45f; break }
+            }
+        } finally { if (done) openSearch() else closeSearch() }
+    }
+}

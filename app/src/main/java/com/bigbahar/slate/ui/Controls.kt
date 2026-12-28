@@ -1,0 +1,147 @@
+package com.bigbahar.slate.ui
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.*
+
+/** Slate's own line icons, on a 24 grid. */
+enum class Sign(path: String) {
+    SEARCH("M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0 -14M16 16l4.5 4.5"), CLOSE("M6 6l12 12M18 6l-12 12"), PLUS("M12 5v14M5 12h14"), MINUS("M6 12h12"), CHECK("M5 12.5l4.5 4.5l9.5 -10"),
+    INFO("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18M12 11v5.5M12 7.5v0.2"), TRASH("M4 7h16M9 7v-2.5h6v2.5M6.5 7l1 13h9l1 -13M10 11v5M14 11v5"),
+    PAGES("M4 5h7v14h-7zM14 5h6v14h-6z"), HOME("M4 11.5l8 -7l8 7M6 10v9.5h12v-9.5"), BRUSH("M20 4l-9 9M11 13c-3 -1.5 -5 0.5 -5 3c0 2 -1 3 -2.5 3.5c3.5 1.5 9 0.5 9 -4.5z"),
+    GEAR("M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0 -6M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"),
+    PICTURE("M4 5h16v14h-16zM4 16l5 -5l4 4l2.5 -2.5l4.5 4.5M15.5 8.5v0.2"), DOWN("M12 4v12M7 11.5l5 5l5 -5M5 20h14"), NEXT("M9 5l7 7l-7 7"), BACK("M15 5l-7 7l7 7"),
+    WEB("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18M3 12h18M12 3c3 3 3.5 6 3.5 9s-0.5 6 -3.5 9M12 3c-3 3 -3.5 6 -3.5 9s0.5 6 3.5 9"), PERSON("M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0 -8M4.5 20c0.5 -4 3.5 -6 7.5 -6s7 2 7.5 6"),
+    SUM("M5 9h14M5 15h14"), PIPETTE("M14 5l5 5M16.5 7.5l-9 9l-3 3l0 -0.5l0.5 -2.5l9 -9M15 4c1.5 -1.5 5 2 3.5 3.5"), HIDE("M3 12c4 -7 14 -7 18 0c-4 7 -14 7 -18 0M12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0 -5M4 4l16 16");
+    val shape = PathParser().parsePathString(path).toPath()
+}
+
+@Composable fun Icon(sign: Sign, color: Color = LocalInk.current.main, size: Dp = 22.dp, modifier: Modifier = Modifier) {
+    val turn = sign == Sign.NEXT || sign == Sign.BACK
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Box(modifier.size(size).graphicsLayer { if (turn && rtl) scaleX = -1f }.drawBehind {
+        scale(this.size.width / 24, Offset.Zero) { drawPath(sign.shape, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)) }
+    })
+}
+
+/** Shrinks while a finger is on it and shows a ring when it has keyboard focus. */
+fun Modifier.press(label: String? = null, enabled: Boolean = true, radius: Dp = 14.dp, role: Role = Role.Button, onClick: () -> Unit): Modifier = composed {
+    val src = remember { MutableInteractionSource() }
+    val down by src.collectIsPressedAsState(); val focus by src.collectIsFocusedAsState()
+    val k by animateFloatAsState(if (down && LocalMotion.current) 0.96f else 1f, calm(0.2f), label = "press")
+    graphicsLayer { scaleX = k; scaleY = k; alpha = if (!enabled) 0.45f else if (down) 0.8f else 1f }
+        .then(if (focus) Modifier.border(2.dp, LocalInk.current.accent, RoundedCornerShape(radius)) else Modifier)
+        .clickable(src, null, enabled, label, role, onClick)
+}
+
+@Composable fun PushButton(text: String, modifier: Modifier = Modifier, strong: Boolean = false, sign: Sign? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    val ink = LocalInk.current
+    Row(modifier.press(enabled = enabled, radius = 24.dp, onClick = onClick).heightIn(min = 48.dp).background(if (strong) ink.accent else ink.fill, CircleShape).padding(horizontal = 20.dp),
+        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+        val c = if (strong) ink.onAccent else ink.main
+        if (sign != null) Icon(sign, c, 20.dp)
+        Words(text, color = c, weight = FontWeight.Medium, lines = 1)
+    }
+}
+
+@Composable fun RoundButton(sign: Sign, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    Box(modifier.size(48.dp).press(radius = 24.dp, onClick = onClick).semantics { contentDescription = label }, Alignment.Center) {
+        Box(Modifier.size(38.dp).background(LocalInk.current.fill, CircleShape), Alignment.Center) { Icon(sign, size = 20.dp) }
+    }
+
+@Composable fun SwitchRow(title: String, note: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+    val ink = LocalInk.current; val src = remember { MutableInteractionSource() }; val focus by src.collectIsFocusedAsState()
+    Row(Modifier.fillMaxWidth().toggleable(on, src, null, role = Role.Switch, onValueChange = onChange)
+        .then(if (focus) Modifier.border(2.dp, ink.accent, RoundedCornerShape(12.dp)) else Modifier).heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 10.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Words(title); if (note != null) Words(note, size = 13.sp, color = ink.soft) }
+        val x by animateDpAsState(if (on) 23.dp else 3.dp, calm(0.25f), label = "switch")
+        Box(Modifier.size(52.dp, 32.dp).background(if (on) ink.accent else ink.fill, CircleShape).then(if (on) Modifier else Modifier.border(1.dp, ink.soft.copy(alpha = 0.55f), CircleShape))) {
+            Box(Modifier.offset(x, 3.dp).size(26.dp).background(if (on) ink.onAccent else ink.main, CircleShape))
+        }
+    }
+}
+
+/** A segmented choice. */
+@Composable fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
+    val ink = LocalInk.current
+    Row(modifier.background(ink.fill, RoundedCornerShape(16.dp)).padding(3.dp).selectableGroup()) {
+        for ((v, name) in options) {
+            val on = v == now; val src = remember { MutableInteractionSource() }; val focus by src.collectIsFocusedAsState()
+            Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(13.dp)).background(if (on) ink.accent else Color.Transparent)
+                .then(if (focus) Modifier.border(2.dp, ink.main, RoundedCornerShape(13.dp)) else Modifier).selectable(on, src, null, role = Role.RadioButton) { onPick(v) }.padding(horizontal = 6.dp), Alignment.Center) {
+                Words(name, size = 14.sp, color = if (on) ink.onAccent else ink.main, weight = FontWeight.Medium, lines = 1)
+            }
+        }
+    }
+}
+
+/** A slider with the colours it stands for painted in its track. [value] runs from 0 to 1. */
+@Composable fun ColourSlider(label: String, value: Float, colours: List<Color>, onChange: (Float) -> Unit) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl; val ink = LocalInk.current; val change by rememberUpdatedState(onChange)
+    Box(Modifier.fillMaxWidth().height(48.dp).semantics {
+        contentDescription = label; progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f); setProgress { change(it.coerceIn(0f, 1f)); true }
+    }.pointerInput(rtl) {
+        fun at(x: Float) { val r = 15.dp.toPx(); val f = ((x - r) / (size.width - 2 * r)).coerceIn(0f, 1f); change(if (rtl) 1 - f else f) }
+        awaitEachGesture {
+            val d = awaitFirstDown(); d.consume(); at(d.position.x)
+            while (true) { val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break; if (!c.pressed) break; at(c.position.x); c.consume() }
+        }
+    }.drawBehind {
+        val r = 15.dp.toPx(); val t = 12.dp.toPx(); val f = if (rtl) 1 - value else value
+        drawRoundRect(Brush.horizontalGradient(if (rtl) colours.reversed() else colours), Offset(0f, (size.height - t) / 2), Size(size.width, t), CornerRadius(t / 2))
+        val c = Offset(r + f * (size.width - 2 * r), size.height / 2)
+        drawCircle(Color(0x40000000), r + 1.dp.toPx(), c); drawCircle(Color.White, r, c); drawCircle(ink.accent, r - 5.dp.toPx(), c)
+    })
+}
+
+@Composable fun Field(value: String, hint: String, modifier: Modifier = Modifier, sign: Sign? = Sign.SEARCH, size: TextUnit = 17.sp, action: ImeAction = ImeAction.Search, onDone: () -> Unit = {}, onChange: (String) -> Unit) {
+    val ink = LocalInk.current
+    BasicTextField(value, onChange, modifier, singleLine = true, textStyle = TextStyle(ink.main, size, fontFamily = Inter), cursorBrush = SolidColor(ink.accent),
+        keyboardOptions = KeyboardOptions(imeAction = action), keyboardActions = KeyboardActions { onDone() }) { inner ->
+        Row(Modifier.heightIn(min = 52.dp).background(ink.fill, RoundedCornerShape(26.dp)).padding(start = 18.dp, end = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            if (sign != null) Icon(sign, ink.soft, 20.dp)
+            Box(Modifier.weight(1f)) { if (value.isEmpty()) Words(hint, size = size, color = ink.soft, lines = 1); inner() }
+            if (value.isNotEmpty()) Box(Modifier.size(48.dp).press("Clear", radius = 24.dp) { onChange("") }.semantics { contentDescription = "Clear" }, Alignment.Center) { Icon(Sign.CLOSE, ink.soft, 18.dp) } else Spacer(Modifier.size(12.dp))
+        }
+    }
+}
+
+/** Stops taps from falling through a panel. */
+fun Modifier.catchTaps(onTap: () -> Unit = {}) = pointerInput(Unit) { detectTapGestures { onTap() } }

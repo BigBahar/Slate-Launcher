@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""slatectl - use the Slate home screen from a command line, over adb.
+
+Every command talks to the running app, so the result is what the tablet shows.
+An app can be named by its key (com.pkg/.Activity), its package, or its exact label.
+Pages count from 0. A place is PAGE X Y, counted in grid cells from the top left.
+
+Examples:
+  slatectl status --json
+  slatectl move Maps 0 3 2
+  slatectl settings set look clear
+"""
+import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+
+PKG = "com.bigbahar.slate"
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+ADB = shutil.which("adb") or os.path.expanduser("~/dev/android-sdk/platform-tools/adb")
+REPO = "BigBahar/Slate-Launcher"
+
+
+def die(msg):
+    print(f"slatectl: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def adb(a, *args, check=True):
+    try:
+        r = subprocess.run([ADB] + (["-s", a.serial] if a.serial else []) + list(args), capture_output=True, text=True, timeout=180)
+    except FileNotFoundError:
+        die("adb is not installed")
+    except subprocess.TimeoutExpired:
+        die("the tablet did not answer")
+    if check and r.returncode:
+        die((r.stderr or r.stdout).strip() or "adb failed")
+    return r.stdout
+
+
+def call(a, cmd, **args):
+    data = base64.b64encode(json.dumps({k: v for k, v in args.items() if v is not None}).encode()).decode()
+    if len(data) > 100_000:
+        die("that is too much data for one command")
+    out = adb(a, "shell", "am", "broadcast", "--receiver-foreground", "-n", f"{PKG}/.Ctl", "--es", "cmd", cmd, "--es", "args", data)
+    m = re.search(r'data="([A-Za-z0-9+/=]+)"', out)
+    if not m:
+        die("no answer from Slate. Is it installed? Run: slatectl install")
+    r = json.loads(base64.b64decode(m.group(1)))
+    if not r.pop("ok"):
+        die(r["error"])
+    return r
+
+
+def show(a, r, text):
+    print(json.dumps(r, indent=2, ensure_ascii=False) if a.json else text)
+
+
+def edit(a, cmd, **args):
+    r = call(a, cmd, **args)
+    show(a, r, "done" if r["changed"] else "nothing to change")
+
+
+def read_json(path):
+    try:
+        return json.load(sys.stdin if path == "-" else open(path))
+    except (OSError, ValueError) as e:
+        die(f"{path}: {e}")
+
+
+def place(a):
+    if a.at and len(a.at) != 3:
+        die("a place needs three numbers: PAGE X Y")
+    return dict(zip(("page", "x", "y"), a.at)) if a.at else {}
+
+
+def status(a):
+    r = call(a, "status")
+    show(a, r, f"Slate {r['version']} ({r['versionCode']})\ndefault home: {'yes' if r['defaultHome'] else 'no'}\napps: {r['apps']}\n"
+               f"pages: {r['pages']['land']} landscape, {r['pages']['port']} portrait\nupdate: {r['update']['note']}")
+
+
+def apps(a):
+    r = call(a, "apps")
+    show(a, r, "\n".join(f"{'*' if x['onHome'] else ' '} {x['label']:28} {x['category']:14} {x['app']}" for x in r["apps"]))
+
+
+def layout(a):
+    if a.what == "set":
+        return edit(a, "layout-set", layout=read_json(a.file))
+    r = call(a, "layout-get")
+    print(json.dumps(r["layout"], indent=2, ensure_ascii=False))
+
+
+def library(a):
+    r = call(a, "library")
+    show(a, r, "\n".join(f"{g['name']}\n" + "\n".join("  " + x for x in g["apps"]) for g in r["groups"]))
+
+
+def search(a):
+    r = call(a, "search", query=a.query)
+    show(a, r, "\n".join(([f"= {r['sum']}"] if r["sum"] else []) + [f"{x['label']:28} {x['app']}" for x in r["apps"]]) or "nothing found")
+
+
+def settings(a):
+    if a.what == "set":
+        if not (a.name and a.value):
+            die("name and value are needed, as in: slatectl settings set look clear")
+        r = call(a, "settings-set", name=a.name, value=a.value)
+    else:
+        r = call(a, "settings-get")
+        if a.name:
+            if a.name not in r["settings"]:
+                die(f"no setting called {a.name}")
+            r["settings"] = {a.name: r["settings"][a.name]}
+    show(a, r, "\n".join(f"{k} = {v}" for k, v in r["settings"].items()))
+
+
+def wallpaper(a):
+    if a.picture == "reset":
+        call(a, "wallpaper-reset")
+    else:
+        path = a.picture
+        if path == "-":
+            path = os.path.join(tempfile.mkdtemp(), "in"); open(path, "wb").write(sys.stdin.buffer.read())
+        if not os.path.isfile(path):
+            die(f"no file {path}")
+        folder = f"/sdcard/Android/data/{PKG}/files"
+        adb(a, "shell", "mkdir", "-p", folder)
+        adb(a, "push", path, f"{folder}/wallpaper.in")
+        call(a, "wallpaper-file")
+    show(a, {"done": True}, "wallpaper changed")
+
+
+def update(a):
+    if a.url is not None:
+        call(a, "update-url", url=a.url)
+    r = call(a, "check-update", install=a.install)
+    show(a, r, r["note"])
+
+
+def backup(a):
+    text = json.dumps(call(a, "backup")["backup"], indent=2, ensure_ascii=False)
+    if a.file == "-":
+        return print(text)
+    open(a.file, "w").write(text)
+    show(a, {"file": a.file}, f"saved to {a.file}")
+
+
+def restore(a):
+    call(a, "restore", backup=read_json(a.file))
+    show(a, {"done": True}, "restored")
+
+
+def build_apk():
+    env = {**os.environ}
+    env.setdefault("JAVA_HOME", os.path.expanduser("~/dev/jdk-17.0.20.1+1"))
+    p = subprocess.run([f"{ROOT}/gradlew", "assembleRelease", "-q"], cwd=ROOT, env=env, capture_output=True, text=True)
+    if p.returncode:
+        die("the build failed:\n" + (p.stdout + p.stderr)[-3000:])
+    apk = f"{ROOT}/app/build/outputs/apk/release/app-release.apk"
+    if not os.path.exists(f"{os.path.expanduser('~')}/.config/slate/signing.properties"):
+        die("no signing key in ~/.config/slate, so the APK cannot be installed. See README, Signing key")
+    return apk
+
+
+def build(a):
+    apk = build_apk()
+    show(a, {"apk": apk}, apk)
+
+
+def install(a):
+    apk = a.apk or build_apk()
+    adb(a, "install", "-r", apk)
+    if a.home:
+        adb(a, "shell", "cmd", "package", "set-home-activity", f"{PKG}/.HomeActivity")
+    show(a, {"installed": apk}, f"installed {apk}")
+
+
+def release(a):
+    gradle = open(f"{ROOT}/app/build.gradle.kts").read()
+    code = int(re.search(r"versionCode = (\d+)", gradle)[1]); name = re.search(r'versionName = "([^"]+)"', gradle)[1]
+    apk = build_apk(); os.makedirs(a.out, exist_ok=True)
+    out = os.path.join(a.out, "slate.apk"); shutil.copy(apk, out)
+    m = {"versionCode": code, "versionName": name, "sha256": hashlib.sha256(open(out, "rb").read()).hexdigest(),
+         "apk": f"https://github.com/{REPO}/releases/download/v{name}/slate.apk" if a.publish else "slate.apk"}
+    info = os.path.join(a.out, "update.json"); json.dump(m, open(info, "w"), indent=2)
+    if a.publish:
+        p = subprocess.run(["gh", "release", "create", f"v{name}", out, info, "-R", REPO, "--title", f"Slate {name}", "--notes", a.notes or f"Slate {name}"], capture_output=True, text=True)
+        if p.returncode:
+            die(p.stderr.strip())
+    show(a, {"apk": out, "manifest": m, "published": a.publish}, f"{'published' if a.publish else 'wrote'} Slate {name} ({code})")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="slatectl", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", help="print JSON")
+    common.add_argument("-s", "--serial", help="which tablet, when several are connected (see: adb devices)")
+    sub = p.add_subparsers(required=True, metavar="COMMAND")
+
+    def add(name, f, about, example, *args):
+        s = sub.add_parser(name, help=about, description=f"{about}\n\nExample:\n  slatectl {example}", parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter)
+        for names, kw in args:
+            s.add_argument(*names, **kw)
+        s.set_defaults(f=f)
+
+    def arg(*names, **kw):
+        return names, kw
+
+    at = arg("at", nargs="*", type=int, metavar="PAGE X Y", help="where to put it")
+    side = arg("--side", choices=["land", "port"], default="land", help="which orientation")
+    add("status", status, "Version, default home, pages and update state", "status --json")
+    add("apps", apps, "Every app; * marks those on the home screen", "apps --json")
+    add("open", lambda a: (call(a, "open", app=a.app), show(a, {"opened": a.app}, f"opened {a.app}")), "Open an app", "open Maps", arg("app"))
+    add("layout", layout, "Read the whole layout, or replace it (- reads stdin)", "layout set layout.json", arg("what", choices=["get", "set"]), arg("file", nargs="?", default="-"))
+    add("place", lambda a: edit(a, "place", app=a.app, side=a.side, **place(a)), "Add an app to the home screen", "place Maps 0 3 2", arg("app"), at, side)
+    add("move", lambda a: edit(a, "move", item=a.item, side=a.side, **place(a)), "Move an app, folder or widget", "move Maps 1 0 0 --side port", arg("item"), at, side)
+    add("remove", lambda a: edit(a, "remove", item=a.item), "Take an item off the home screen (the app stays installed)", "remove Maps", arg("item"))
+    add("folder-add", lambda a: edit(a, "folder-add", app=a.app, onto=a.onto, name=a.name), "Put an app into a folder, or on an app to make one", "folder-add Maps Clock --name Tools", arg("app"), arg("onto"), arg("--name"))
+    add("folder-rename", lambda a: edit(a, "folder-rename", item=a.folder, name=a.name), "Rename a folder", "folder-rename Tools Travel", arg("folder"), arg("name"))
+    add("folder-out", lambda a: edit(a, "folder-out", item=a.folder, app=a.app, side=a.side, **place(a)), "Take an app out of a folder", "folder-out Tools Maps 0 2 2", arg("folder"), arg("app"), at, side)
+    add("dock-add", lambda a: edit(a, "dock-add", app=a.app, index=a.index), "Put an app in the Dock", "dock-add Maps --index 0", arg("app"), arg("--index", type=int))
+    add("dock-remove", lambda a: edit(a, "dock-remove", app=a.app), "Take an app out of the Dock", "dock-remove Maps", arg("app"))
+    add("page-move", lambda a: edit(a, "page-move", side=a.side, **{"from": a.page, "to": a.to}), "Change the order of the pages", "page-move 2 0", arg("page", type=int), arg("to", type=int), side)
+    add("page-hide", lambda a: edit(a, "page-hide", side=a.side, page=a.page, hide=not a.show), "Hide a page, or --show it again", "page-hide 1", arg("page", type=int), arg("--show", action="store_true"), side)
+    add("library", library, "App Library groups", "library")
+    add("search", search, "Search apps, or work out a sum", 'search "12*(3+4)"', arg("query"))
+    add("settings", settings, "Read or change settings: look, tone, tintHue, tintSaturation, largeIcons, dockRecents, dockLibrary, solidGlass, newAppsHome, autoUpdate", "settings set look tinted", arg("what", choices=["get", "set"]), arg("name", nargs="?"), arg("value", nargs="?"))
+    add("wallpaper", wallpaper, "Set the wallpaper from a picture (- reads stdin), or: reset", "wallpaper beach.jpg", arg("picture"))
+    add("check-update", update, "Look for an update", "check-update --install", arg("--install", action="store_true", help="install it too"), arg("--url", help="another update address; empty goes back to the normal one"))
+    add("backup", backup, "Save layout and settings to a file", "backup slate.json", arg("file", nargs="?", default="-"))
+    add("restore", restore, "Bring back a backup (- reads stdin)", "restore slate.json", arg("file"))
+    add("build", build, "Build the APK", "build")
+    add("install", install, "Install on the tablet", "install --home", arg("--apk"), arg("--home", action="store_true", help="also make it the default home"))
+    add("release", release, "Build an update; --publish puts it on GitHub", "release --out dist", arg("--out", default="dist"), arg("--publish", action="store_true"), arg("--notes"))
+    a = p.parse_args()
+    a.f(a)
+
+
+if __name__ == "__main__":
+    main()
