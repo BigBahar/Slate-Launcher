@@ -18,7 +18,7 @@ import java.security.MessageDigest
 
 /** Finds and installs Slate's own updates. Android refuses any APK that is not signed with the same key. */
 object Updater {
-    data class State(val note: String = "Not checked yet", val waiting: String? = null, val busy: Boolean = false, val at: Long = 0)
+    data class State(val note: String = "Not checked yet", val waiting: String? = null, val busy: Boolean = false, val at: Long = 0, val failed: Boolean = false)
     class Manifest(val code: Long, val name: String, val apk: URL, val sha256: String)
 
     const val STANDARD_URL = "https://github.com/BigBahar/Slate-Launcher/releases/latest/download/update.json"
@@ -41,17 +41,17 @@ object Updater {
 
     /** Uses the network: call off the main thread. */
     @Synchronized fun check(install: Boolean): State {
-        set(state.copy(busy = true, note = "Checking…"))
+        set(state.copy(busy = true, failed = false, note = "Checking…"))
         return set(try {
             val from = URL(url); val m = parse(open(from) { it.readBytes().toString(Charsets.UTF_8) }, from)
             val now = System.currentTimeMillis()
             when {
                 m.code <= installedCode -> State("Slate is up to date", null, false, now)
                 !install -> State("Version ${m.name} is ready to install", m.name, false, now)
-                else -> State(install(m), m.name, false, now)
+                else -> install(m).let { State(it, m.name, it.startsWith("Installing"), now, failed = !it.startsWith("Installing")) }
             }
         } catch (e: Exception) {
-            State(if (e is java.io.IOException) "Could not reach the update server" else "Update check failed: ${e.message}", state.waiting, false, state.at)
+            State(if (e is java.io.IOException) "Could not reach the update server" else "Update check failed: ${e.message}", state.waiting, false, state.at, failed = true)
         })
     }
 
@@ -119,10 +119,10 @@ class InstallResult : BroadcastReceiver() {
         when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.let { c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                Updater.set(Updater.state.copy(note = "Waiting for your OK to install"))
+                Updater.set(Updater.state.copy(note = "Waiting for your OK to install", busy = false))
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.set(Updater.State("Updated"))
-            else -> Updater.set(Updater.state.copy(note = "Update failed: ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown"}"))
+            else -> Updater.set(Updater.state.copy(busy = false, note = "Update failed: ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown"}"))
         }
     }
 }

@@ -97,7 +97,7 @@ private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Bo
 @Composable fun MenuPanel(st: HomeState, geo: Geo) = Stay(st.menu) { (s, r), p ->
     val c = LocalContext.current; val d = LocalDensity.current; val app = s.app?.let { Home.apps[it] }
     val folder = (s as? Spot.OnPage)?.let { Home.layout.items[it.id] as? FolderItem }
-    val shortcuts by produceState(emptyList<Pair<ShortcutInfo, ImageBitmap?>>(), s) { if (app != null) value = withContext(Dispatchers.IO) { shortcuts(app) } }
+    val shortcuts by produceState(emptyList<Pair<ShortcutInfo, ImageBitmap?>>(), s) { if (app != null) value = withContext(Dispatchers.IO) { Find.shortcuts(app).take(4).map { it to picture(it) } } }
     var height by remember(s) { mutableFloatStateOf(0f) }
     fun done(f: () -> Unit) { st.menu = null; f() }
     // absolute places are measured from the left, in right-to-left languages too
@@ -120,11 +120,11 @@ private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Bo
                     Column(Modifier.width(290.dp).onGloballyPositioned { height = it.size.height.toFloat() }.graphicsLayer {
                         val v = p(); alpha = v; val k = 0.7f + 0.3f * v; scaleX = k; scaleY = k; transformOrigin = TransformOrigin(if (r.center.x < geo.screen.width / 2) 0.1f else 0.9f, if (r.center.y < geo.screen.height / 2) 0f else 1f)
                     }.glass(26.dp).catchTaps().padding(6.dp)) {
-                        for ((sc, pic) in shortcuts) MenuRow((sc.shortLabel ?: sc.longLabel ?: "").toString(), null, leading = { if (pic != null) Image(pic, null, Modifier.size(24.dp).clip(CircleShape)) else Spacer(Modifier.size(24.dp)) }) { done { runCatching { c.getSystemService(LauncherApps::class.java).startShortcut(sc, null, null) }; app?.let { Home.opened(it.key) } } }
+                        for ((sc, pic) in shortcuts) MenuRow(Find.name(sc), null, leading = { if (pic != null) Image(pic, null, Modifier.size(24.dp).clip(CircleShape)) else Spacer(Modifier.size(24.dp)) }) { done { Find.start(sc); app?.let { Home.opened(it.key) } } }
                         if (shortcuts.isNotEmpty()) Rule()
                         if (folder != null) MenuRow("Rename", Sign.BRUSH) { done { st.folder = folder.id; st.renaming = true } }
                         MenuRow("Edit Home Screen", Sign.HOME) { done { st.editing = true } }
-                        if (app != null) MenuRow("App Info", Sign.INFO) { done { runCatching { c.getSystemService(LauncherApps::class.java).startAppDetailsActivity(app.info.componentName, app.info.user, null, null) } } }
+                        if (app != null) MenuRow("App Info", Sign.INFO) { done { Find.info(app) } }
                         when (s) {
                             is Spot.OnPage -> MenuRow(if (folder != null) "Remove Folder" else "Remove from Home Screen", Sign.MINUS) { done { Home.edit { it.remove(s.id) } } }
                             is Spot.InDock -> MenuRow("Remove from Dock", Sign.MINUS) { done { Home.edit { it.undock(s.app) } } }
@@ -132,8 +132,8 @@ private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Bo
                             is Spot.InLibrary, is Spot.Recent -> if (!Home.layout.hasApp(s.app!!)) MenuRow("Add to Home Screen", Sign.PLUS) { done { Home.edit { it.addApp(s.app!!) } } }
                             else -> {}
                         }
-                        if (app != null && app.info.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0) MenuRow("Uninstall", Sign.TRASH, danger = true) {
-                            done { c.startActivity(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.meta.pkg, null)).putExtra(Intent.EXTRA_USER, app.info.user).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        if (app != null && Find.canUninstall(app)) MenuRow("Uninstall", Sign.TRASH, danger = true) {
+                            done { c.startActivity(Find.uninstall(app)) }
                         }
                     }
                 }
@@ -144,13 +144,7 @@ private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Bo
 
 @Composable fun Rule() = Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).height(1.dp).background(LocalInk.current.line))
 
-private fun shortcuts(a: AppInfo): List<Pair<ShortcutInfo, ImageBitmap?>> {
-    val la = Home.app.getSystemService(LauncherApps::class.java)
-    // Only the default home app may read these.
-    if (!la.hasShortcutHostPermission()) return emptyList()
-    val q = LauncherApps.ShortcutQuery().setPackage(a.meta.pkg).setActivity(a.info.componentName).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST)
-    return runCatching { la.getShortcuts(q, a.info.user).orEmpty().filter { it.isEnabled }.sortedBy { it.rank }.take(4).map { it to runCatching { la.getShortcutIconDrawable(it, 320)?.toBitmap(72, 72)?.asImageBitmap() }.getOrNull() } }.getOrDefault(emptyList())
-}
+private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getSystemService(LauncherApps::class.java).getShortcutIconDrawable(s, 320)?.toBitmap(72, 72)?.asImageBitmap() }.getOrNull()
 
 // --- App Library ---
 
@@ -215,16 +209,6 @@ private fun shortcuts(a: AppInfo): List<Pair<ShortcutInfo, ImageBitmap?>> {
 
 // --- search ---
 
-private class Place(val name: String, val action: String)
-private val places = listOf(Place("Wi-Fi", Android.ACTION_WIFI_SETTINGS), Place("Bluetooth", Android.ACTION_BLUETOOTH_SETTINGS), Place("Display and brightness", Android.ACTION_DISPLAY_SETTINGS), Place("Sound", Android.ACTION_SOUND_SETTINGS),
-    Place("Battery", Intent.ACTION_POWER_USAGE_SUMMARY), Place("Storage", Android.ACTION_INTERNAL_STORAGE_SETTINGS), Place("Notifications", "android.settings.NOTIFICATION_SETTINGS"), Place("Apps", Android.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS), Place("Accessibility", Android.ACTION_ACCESSIBILITY_SETTINGS),
-    Place("Language", Android.ACTION_LOCALE_SETTINGS), Place("Date and time", Android.ACTION_DATE_SETTINGS), Place("Keyboard", Android.ACTION_INPUT_METHOD_SETTINGS), Place("Flight mode", Android.ACTION_AIRPLANE_MODE_SETTINGS), Place("Security", Android.ACTION_SECURITY_SETTINGS), Place("Location", Android.ACTION_LOCATION_SOURCE_SETTINGS), Place("Software and device", Android.ACTION_DEVICE_INFO_SETTINGS))
-
-private fun contacts(c: android.content.Context, q: String): List<Pair<String, Uri>> = runCatching {
-    val t = android.provider.ContactsContract.Contacts.CONTENT_FILTER_URI
-    c.contentResolver.query(Uri.withAppendedPath(t, Uri.encode(q)), arrayOf("_id", "lookup", "display_name"), null, null, null)?.use { x -> generateSequence { if (x.moveToNext()) (x.getString(2) ?: "") to android.provider.ContactsContract.Contacts.getLookupUri(x.getLong(0), x.getString(1)) else null }.take(4).toList() }
-}.getOrNull().orEmpty()
-
 @Composable fun SearchPanel(st: HomeState, geo: Geo, activity: HomeActivity) {
     if (!st.searching && st.pull.value <= 0.01f) return
     val d = LocalDensity.current; val ink = LocalInk.current; var q by remember { mutableStateOf("") }; val focus = remember { FocusRequester() }
@@ -232,11 +216,13 @@ private fun contacts(c: android.content.Context, q: String): List<Pair<String, U
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
     LaunchedEffect(st.searching) { if (st.searching) focus.requestFocus() }
     val metas = Home.metas(); val apps = remember(q, Home.apps, Home.usage) { if (q.isBlank()) Library.groups(metas, Home.usage.opens).first().apps + Home.usage.recent else Search.apps(q, metas, Home.usage.opens).map { it.key } }.distinct().take(8)
-    val sum = remember(q) { Search.sum(q) }; val settings = remember(q) { places.mapNotNull { x -> Search.rank(q, x.name)?.let { it to x } }.sortedBy { it.first }.take(4).map { it.second } }
-    val people by produceState(emptyList<Pair<String, Uri>>(), q, allowed) { value = if (allowed && q.length > 1) { delay(120); withContext(Dispatchers.IO) { contacts(activity, q) } } else emptyList() }
+    val sum = remember(q) { Search.sum(q) }; val settings = remember(q) { Find.settings(q) }
+    val every by produceState(emptyList<ShortcutInfo>()) { value = withContext(Dispatchers.IO) { Find.shortcuts() } }
+    val inApps by produceState(emptyList<Pair<ShortcutInfo, ImageBitmap?>>(), q, every) { value = withContext(Dispatchers.IO) { Find.shortcuts(q, every).map { it to picture(it) } } }
+    val people by produceState(emptyList<Pair<String, Uri>>(), q, allowed) { value = if (allowed && q.length > 1) { delay(120); withContext(Dispatchers.IO) { Find.contacts(activity, q) } } else emptyList() }
     fun go(i: Intent) { runCatching { activity.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onSuccess { st.closeSearch() }.onFailure { android.widget.Toast.makeText(activity, "Nothing on this tablet can open that", android.widget.Toast.LENGTH_SHORT).show() } }
     fun open(k: String) { if (Home.open(activity, k)) st.closeSearch() }
-    fun web() = go(Intent(Intent.ACTION_WEB_SEARCH).putExtra("query", q).takeIf { it.resolveActivity(activity.packageManager) != null } ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))))
+    fun web() = go(Find.web(activity, q))
     Box(Modifier.fillMaxSize().then(if (st.searching) Modifier.catchTaps { st.closeSearch() } else Modifier).imePadding(), Alignment.TopCenter) {
         Column(Modifier.padding(top = with(d) { geo.top.toDp() } + 44.dp, start = 24.dp, end = 24.dp, bottom = 16.dp).widthIn(max = 660.dp).fillMaxWidth().graphicsLayer { val v = st.pull.value; alpha = v.coerceIn(0f, 1f); translationY = (v - 1) * 60.dp.toPx() }
             .glass(34.dp).catchTaps().padding(10.dp)) {
@@ -249,6 +235,10 @@ private fun contacts(c: android.content.Context, q: String): List<Pair<String, U
                         for (a in row) Column(Modifier.weight(1f).press("Open") { open(a) }.padding(vertical = 8.dp).semantics(true) { contentDescription = Home.apps[a]?.label ?: "" }, horizontalAlignment = Alignment.CenterHorizontally) { AppPicture(a, 60.dp); Words(Home.apps[a]?.label ?: "", Modifier.padding(top = 5.dp).clearAndSetSemantics { }, 12.5.sp, lines = 1) }
                         repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
+                }
+                if (inApps.isNotEmpty()) {
+                    Heading("In apps")
+                    for ((sc, pic) in inApps) MenuRow(Home.apps.values.firstOrNull { it.meta.pkg == sc.`package` }?.let { "${Find.name(sc)} · ${it.label}" } ?: Find.name(sc), null, leading = { if (pic != null) Image(pic, null, Modifier.size(24.dp).clip(CircleShape)) else Spacer(Modifier.size(24.dp)) }) { if (Find.start(sc)) st.closeSearch() }
                 }
                 if (people.isNotEmpty()) { Heading("Contacts"); for ((n, u) in people) MenuRow(n, Sign.PERSON) { go(Intent(Intent.ACTION_VIEW, u)) } }
                 if (settings.isNotEmpty() || Search.rank(q, "Slate Settings") != null) { Heading("Settings"); for (s in settings) MenuRow(s.name, Sign.GEAR) { go(Intent(s.action)) }; if (Search.rank(q, "Slate Settings") != null) MenuRow("Slate Settings", Sign.GEAR) { st.closeSearch(); st.sheet = Sheet.SETTINGS } }
@@ -325,7 +315,7 @@ private fun contacts(c: android.content.Context, q: String): List<Pair<String, U
 
 @Composable private fun Pages(st: HomeState, geo: Geo) {
     val l = Home.layout; val n = l.pages(st.side); val hidden = l.hidden(st.side); val w = if (geo.side == Side.LAND) 230.dp else 160.dp; val h = w * (geo.screen.height / geo.screen.width)
-    Words("Hidden pages keep their apps, and every app stays in the App Library.", Modifier.padding(start = 8.dp, bottom = 14.dp), 14.sp, LocalInk.current.soft)
+    Words("Hidden pages keep their apps, and every app stays in the App Library." + if (st.pages.size == 1) " One page always stays visible." else "", Modifier.padding(start = 8.dp, bottom = 14.dp), 14.sp, LocalInk.current.soft)
     LazyVerticalGrid(GridCells.Adaptive(w), Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         items(n, key = { it }) { i ->
             val off = i in hidden; val ink = LocalInk.current
@@ -336,7 +326,7 @@ private fun contacts(c: android.content.Context, q: String): List<Pair<String, U
                 }
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (i > 0) RoundButton(Sign.BACK, "Move page ${i + 1} earlier") { Home.edit { it.movePage(st.side, i, i - 1) } } else Spacer(Modifier.size(48.dp))
-                    PushButton(if (off) "Show" else "Hide", enabled = off || st.pages.size > 1) { Home.edit { it.hidePage(st.side, i, !off) } }
+                    PushButton(if (off) "Show" else "Hide", Modifier.semantics { contentDescription = "${if (off) "Show" else "Hide"} page ${i + 1}" }, enabled = off || st.pages.size > 1) { Home.edit { it.hidePage(st.side, i, !off) } }
                     if (i < n - 1) RoundButton(Sign.NEXT, "Move page ${i + 1} later") { Home.edit { it.movePage(st.side, i, i + 1) } } else Spacer(Modifier.size(48.dp))
                 }
             }

@@ -207,15 +207,21 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
 
     /** The layout after letting go. The preview and the real drop both come from here, so they cannot differ. */
     private fun result(d: Drag, t: Drop): Desk {
-        val l = Home.layout; val app = d.from.app; val id = (d.from as? Spot.OnPage)?.id
+        val l = Home.layout; val app = d.from.app
+        // The app may have been uninstalled while it was under the finger.
+        when (val f = d.from) {
+            is Spot.OnPage -> if (f.id !in l.items) return l
+            is Spot.InFolder -> if ((l.items[f.folder] as? FolderItem)?.apps?.contains(f.app) != true) return l
+            else -> if (app != null && app !in Home.apps) return l
+        }
         return when (t) {
             is Drop.Slot -> (d.from as Spot.InFolder).let { f -> l.setFolder(f.folder, ((l.items[f.folder] as FolderItem).apps - f.app).toMutableList().apply { add(t.index.coerceIn(0, size), f.app) }) }
-            is Drop.Dock -> l.toDock(app ?: return l, t.index, id ?: (d.from as? Spot.InFolder)?.folder)
-            is Drop.Into -> if (app == null) l else l.intoFolder(app, t.id, id ?: (d.from as? Spot.InFolder)?.folder, folderName(app, t.id))
+            is Drop.Dock -> l.toDock(app ?: return l, t.index)
+            is Drop.Into -> if (app == null) l else l.intoFolder(app, t.id, folderName(app, t.id))
             is Drop.Cell -> when (val f = d.from) {
                 is Spot.OnPage -> l.move(f.id, side, t.pos)
                 is Spot.InFolder -> l.outOfFolder(f.folder, f.app, side, t.pos)
-                is Spot.InDock -> l.undock(f.app).addApp(f.app, side, t.pos)
+                is Spot.InDock -> l.addApp(f.app, side, t.pos)
                 // Already on a page: move that one instead of making a second.
                 is Spot.InLibrary -> l.items.values.firstOrNull { it is AppItem && it.app == f.app }?.let { l.move(it.id, side, t.pos) } ?: l.addApp(f.app, side, t.pos)
                 else -> l

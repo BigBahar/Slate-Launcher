@@ -11,6 +11,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -104,7 +106,7 @@ fun Modifier.press(label: String? = null, enabled: Boolean = true, radius: Dp = 
     Row(modifier.background(ink.fill, RoundedCornerShape(16.dp)).padding(3.dp).selectableGroup()) {
         for ((v, name) in options) {
             val on = v == now; val src = remember { MutableInteractionSource() }; val focus by src.collectIsFocusedAsState()
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(13.dp)).background(if (on) ink.accent else Color.Transparent)
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(13.dp)).background(if (on) ink.accent else Color.Transparent)
                 .then(if (focus) Modifier.border(2.dp, ink.main, RoundedCornerShape(13.dp)) else Modifier).selectable(on, src, null, role = Role.RadioButton) { onPick(v) }.padding(horizontal = 6.dp), Alignment.Center) {
                 Words(name, size = 14.sp, color = if (on) ink.onAccent else ink.main, weight = FontWeight.Medium, lines = 1)
             }
@@ -115,9 +117,19 @@ fun Modifier.press(label: String? = null, enabled: Boolean = true, radius: Dp = 
 /** A slider with the colours it stands for painted in its track. [value] runs from 0 to 1. */
 @Composable fun ColourSlider(label: String, value: Float, colours: List<Color>, onChange: (Float) -> Unit) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl; val ink = LocalInk.current; val change by rememberUpdatedState(onChange)
+    val src = remember { MutableInteractionSource() }; val focus by src.collectIsFocusedAsState()
     Box(Modifier.fillMaxWidth().height(48.dp).semantics {
         contentDescription = label; progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f); setProgress { change(it.coerceIn(0f, 1f)); true }
-    }.pointerInput(rtl) {
+    }.onKeyEvent {
+        val to = when (it.key) {
+            Key.DirectionRight -> value + if (rtl) -0.02f else 0.02f
+            Key.DirectionLeft -> value + if (rtl) 0.02f else -0.02f
+            Key.MoveHome -> 0f
+            Key.MoveEnd -> 1f
+            else -> return@onKeyEvent false
+        }
+        if (it.type == KeyEventType.KeyDown) change(to.coerceIn(0f, 1f)); true
+    }.focusable(interactionSource = src).then(if (focus) Modifier.border(2.dp, ink.accent, RoundedCornerShape(16.dp)) else Modifier).pointerInput(rtl) {
         fun at(x: Float) { val r = 15.dp.toPx(); val f = ((x - r) / (size.width - 2 * r)).coerceIn(0f, 1f); change(if (rtl) 1 - f else f) }
         awaitEachGesture {
             val d = awaitFirstDown(); d.consume(); at(d.position.x)
@@ -132,10 +144,10 @@ fun Modifier.press(label: String? = null, enabled: Boolean = true, radius: Dp = 
 }
 
 @Composable fun Field(value: String, hint: String, modifier: Modifier = Modifier, sign: Sign? = Sign.SEARCH, size: TextUnit = 17.sp, action: ImeAction = ImeAction.Search, onDone: () -> Unit = {}, onChange: (String) -> Unit) {
-    val ink = LocalInk.current
-    BasicTextField(value, onChange, modifier, singleLine = true, textStyle = TextStyle(ink.main, size, fontFamily = Inter), cursorBrush = SolidColor(ink.accent),
+    val ink = LocalInk.current; val src = remember { MutableInteractionSource() }; val focus by src.collectIsFocusedAsState()
+    BasicTextField(value, onChange, modifier, interactionSource = src, singleLine = true, textStyle = TextStyle(ink.main, size, fontFamily = Inter), cursorBrush = SolidColor(ink.accent),
         keyboardOptions = KeyboardOptions(imeAction = action), keyboardActions = KeyboardActions { onDone() }) { inner ->
-        Row(Modifier.heightIn(min = 52.dp).background(ink.fill, RoundedCornerShape(26.dp)).padding(start = 18.dp, end = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 52.dp).background(ink.fill, RoundedCornerShape(26.dp)).then(if (focus) Modifier.border(2.dp, ink.accent.copy(alpha = 0.7f), RoundedCornerShape(26.dp)) else Modifier).padding(start = 18.dp, end = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             if (sign != null) Icon(sign, ink.soft, 20.dp)
             Box(Modifier.weight(1f)) { if (value.isEmpty()) Words(hint, size = size, color = ink.soft, lines = 1); inner() }
             if (value.isNotEmpty()) Box(Modifier.size(48.dp).press("Clear", radius = 24.dp) { onChange("") }.semantics { contentDescription = "Clear" }, Alignment.Center) { Icon(Sign.CLOSE, ink.soft, 18.dp) } else Spacer(Modifier.size(12.dp))

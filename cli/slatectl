@@ -10,7 +10,7 @@ Examples:
   slatectl move Maps 0 3 2
   slatectl settings set look clear
 """
-import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, atexit, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 
 PKG = "com.bigbahar.slate"
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -91,12 +91,34 @@ def layout(a):
 
 def library(a):
     r = call(a, "library")
+    if a.az:
+        return show(a, {"alphabet": r["alphabet"]}, "\n".join(f"{g['letter']}\n" + "\n".join("  " + x for x in g["apps"]) for g in r["alphabet"]))
     show(a, r, "\n".join(f"{g['name']}\n" + "\n".join("  " + x for x in g["apps"]) for g in r["groups"]))
 
 
 def search(a):
     r = call(a, "search", query=a.query)
-    show(a, r, "\n".join(([f"= {r['sum']}"] if r["sum"] else []) + [f"{x['label']:28} {x['app']}" for x in r["apps"]]) or "nothing found")
+    show(a, r, "\n".join(([f"= {r['sum']}"] if r["sum"] else []) + [f"{x['label']:28} {x['app']}" for x in r["apps"]]
+        + [f"{x['label']:28} shortcut in {x['package']}" for x in r["shortcuts"]] + [f"{x:28} contact" for x in r["contacts"]] + [f"{x:28} setting" for x in r["settings"]]) or "nothing found")
+
+
+def do(a, cmd, said, **args):
+    show(a, call(a, cmd, **args), said)
+
+
+def shortcuts(a):
+    if a.open:
+        return do(a, "shortcut-open", f"opened {a.open}", app=a.app, shortcut=a.open)
+    r = call(a, "shortcuts", app=a.app)
+    show(a, r, "\n".join(f"{x['label']:28} {x['id']}" for x in r["shortcuts"]) or "no shortcuts")
+
+
+def home_app(a):
+    if a.choose:
+        adb(a, "shell", "am", "start", "-a", "android.settings.HOME_SETTINGS")
+        return show(a, {"asked": True}, "the tablet shows the list of home apps")
+    adb(a, "shell", "cmd", "package", "set-home-activity", f"{PKG}/.HomeActivity")
+    show(a, {"home": PKG}, "Slate is the home app")
 
 
 def settings(a):
@@ -119,7 +141,9 @@ def wallpaper(a):
     else:
         path = a.picture
         if path == "-":
-            path = os.path.join(tempfile.mkdtemp(), "in"); open(path, "wb").write(sys.stdin.buffer.read())
+            with tempfile.NamedTemporaryFile(delete=False) as t:
+                t.write(sys.stdin.buffer.read())
+            path = t.name; atexit.register(os.remove, path)
         if not os.path.isfile(path):
             die(f"no file {path}")
         folder = f"/sdcard/Android/data/{PKG}/files"
@@ -150,6 +174,8 @@ def restore(a):
 
 
 def build_apk():
+    if not os.path.exists(f"{ROOT}/gradlew"):
+        die("this command needs the Slate-Launcher repository: run cli/slatectl inside it")
     env = {**os.environ}
     env.setdefault("JAVA_HOME", os.path.expanduser("~/dev/jdk-17.0.20.1+1"))
     p = subprocess.run([f"{ROOT}/gradlew", "assembleRelease", "-q"], cwd=ROOT, env=env, capture_output=True, text=True)
@@ -183,6 +209,8 @@ def release(a):
          "apk": f"https://github.com/{REPO}/releases/download/v{name}/slate.apk" if a.publish else "slate.apk"}
     info = os.path.join(a.out, "update.json"); json.dump(m, open(info, "w"), indent=2)
     if a.publish:
+        if not shutil.which("gh"):
+            die("gh is not installed")
         p = subprocess.run(["gh", "release", "create", f"v{name}", out, info, "-R", REPO, "--title", f"Slate {name}", "--notes", a.notes or f"Slate {name}"], capture_output=True, text=True)
         if p.returncode:
             die(p.stderr.strip())
@@ -217,12 +245,19 @@ def main():
     add("folder-add", lambda a: edit(a, "folder-add", app=a.app, onto=a.onto, name=a.name), "Put an app into a folder, or on an app to make one", "folder-add Maps Clock --name Tools", arg("app"), arg("onto"), arg("--name"))
     add("folder-rename", lambda a: edit(a, "folder-rename", item=a.folder, name=a.name), "Rename a folder", "folder-rename Tools Travel", arg("folder"), arg("name"))
     add("folder-out", lambda a: edit(a, "folder-out", item=a.folder, app=a.app, side=a.side, **place(a)), "Take an app out of a folder", "folder-out Tools Maps 0 2 2", arg("folder"), arg("app"), at, side)
+    add("folder-order", lambda a: edit(a, "folder-order", item=a.folder, app=a.app, index=a.index), "Move an app inside its folder", "folder-order Tools Maps 0", arg("folder"), arg("app"), arg("index", type=int))
     add("dock-add", lambda a: edit(a, "dock-add", app=a.app, index=a.index), "Put an app in the Dock", "dock-add Maps --index 0", arg("app"), arg("--index", type=int))
     add("dock-remove", lambda a: edit(a, "dock-remove", app=a.app), "Take an app out of the Dock", "dock-remove Maps", arg("app"))
     add("page-move", lambda a: edit(a, "page-move", side=a.side, **{"from": a.page, "to": a.to}), "Change the order of the pages", "page-move 2 0", arg("page", type=int), arg("to", type=int), side)
     add("page-hide", lambda a: edit(a, "page-hide", side=a.side, page=a.page, hide=not a.show), "Hide a page, or --show it again", "page-hide 1", arg("page", type=int), arg("--show", action="store_true"), side)
-    add("library", library, "App Library groups", "library")
-    add("search", search, "Search apps, or work out a sum", 'search "12*(3+4)"', arg("query"))
+    add("library", library, "App Library groups, or every app from A to Z", "library --az", arg("--az", action="store_true"))
+    add("search", search, "Search apps, app shortcuts, contacts and settings, or work out a sum", 'search "12*(3+4)"', arg("query"))
+    add("shortcuts", shortcuts, "The shortcuts in an app's hold menu; --open starts one", 'shortcuts Clock --open "New alarm"', arg("app"), arg("--open", metavar="SHORTCUT"))
+    add("app-info", lambda a: do(a, "app-info", "opened", app=a.app), "Open Android's page about an app", "app-info Maps", arg("app"))
+    add("uninstall", lambda a: do(a, "uninstall", "Android asks on the tablet before removing it", app=a.app), "Ask Android to uninstall an app; someone has to confirm on the tablet", "uninstall Maps", arg("app"))
+    add("open-setting", lambda a: do(a, "open-setting", f"opened {a.name}", name=a.name), "Open an Android setting that search can find", 'open-setting Wi-Fi', arg("name"))
+    add("web", lambda a: do(a, "web", "opened", query=a.query), "Search the web on the tablet", 'web "weather today"', arg("query"))
+    add("home-app", home_app, "Make Slate the home app; --choose shows the tablet's list, to go back to another one", "home-app", arg("--choose", action="store_true"))
     add("settings", settings, "Read or change settings: look, tone, tintHue, tintSaturation, largeIcons, dockRecents, dockLibrary, solidGlass, newAppsHome, autoUpdate", "settings set look tinted", arg("what", choices=["get", "set"]), arg("name", nargs="?"), arg("value", nargs="?"))
     add("wallpaper", wallpaper, "Set the wallpaper from a picture (- reads stdin), or: reset", "wallpaper beach.jpg", arg("picture"))
     add("check-update", update, "Look for an update", "check-update --install", arg("--install", action="store_true", help="install it too"), arg("--url", help="another update address; empty goes back to the normal one"))
@@ -232,7 +267,10 @@ def main():
     add("install", install, "Install on the tablet", "install --home", arg("--apk"), arg("--home", action="store_true", help="also make it the default home"))
     add("release", release, "Build an update; --publish puts it on GitHub", "release --out dist", arg("--out", default="dist"), arg("--publish", action="store_true"), arg("--notes"))
     a = p.parse_args()
-    a.f(a)
+    try:
+        a.f(a)
+    except OSError as e:
+        die(str(e))
 
 
 if __name__ == "__main__":

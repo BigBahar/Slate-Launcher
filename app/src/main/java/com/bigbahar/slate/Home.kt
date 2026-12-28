@@ -57,7 +57,7 @@ object Home {
         file = LayoutFile(a.filesDir)
         settings = read("settings.json", Settings.serializer(), Settings())
         usage = read("usage.json", Usage.serializer(), Usage())
-        apps = loadApps()
+        apps = loadApps(); language = a.resources.configuration.locales.toLanguageTags()
         val saved = file.load()
         if (saved != null) { layout = saved; prune() } else edit { firstLayout() }
         launcher.registerCallback(object : LauncherApps.Callback() {
@@ -73,6 +73,10 @@ object Home {
             override fun onPackagesUnavailable(p: Array<String>, u: UserHandle, r: Boolean) {}
         }, ui)
     }
+
+    /** App names come in the language of the moment, so a new language loads them again. */
+    fun language(tags: String) { if (tags != language) { if (language != null) apps = loadApps(); language = tags } }
+    private var language: String? = null
 
     fun edit(change: (Layout) -> Layout) {
         val next = change(layout)
@@ -126,13 +130,18 @@ object Home {
     }
 
     /** Drops apps that were uninstalled. An app that is only updating or disabled for a moment still counts as installed. */
-    private fun prune() {
+    fun prune() {
         val placed = layout.dock + layout.items.values.flatMap { when (it) { is AppItem -> listOf(it.app); is FolderItem -> it.apps; else -> emptyList() } }
-        val gone = placed.distinct().filter { it !in apps && !installed(it.substringBefore('/'), it.contains('#')) }
+        val gone = placed.distinct().filter { it !in apps && !installed(it.substringBefore('/'), it.substringAfter('#', "").toLongOrNull()) }
         if (gone.isNotEmpty()) edit { gone.fold(it) { l, k -> l.removeApp(k) } }
     }
 
-    private fun installed(pkg: String, otherProfile: Boolean): Boolean = otherProfile || runCatching {
+    private fun installed(pkg: String, profile: Long?): Boolean = runCatching {
+        if (profile != null) {
+            // A paused work profile lists no apps, but they are still installed.
+            val u = app.getSystemService(UserManager::class.java).getUserForSerialNumber(profile) ?: return false
+            return launcher.getApplicationInfo(pkg, 0, u) != null
+        }
         app.packageManager.getApplicationInfo(pkg, android.content.pm.PackageManager.ApplicationInfoFlags.of(android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES.toLong())).flags and
             android.content.pm.ApplicationInfo.FLAG_INSTALLED != 0
     }.getOrDefault(false)

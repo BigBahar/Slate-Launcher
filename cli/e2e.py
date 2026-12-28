@@ -140,6 +140,8 @@ def part_find():
     home(); check("Home closes search", "84" not in ui())
     hold((p[0] + cw, p[1] + ch * 3)); check("hold on empty space starts edit mode", "Done" in ui())
     adb("shell", "input", "keyevent", "BACK"); time.sleep(0.5); check("Back ends edit mode", "Done" not in ui())
+    swipe((W * 4 // 5, H // 2), (W // 5, H // 2)); m = ui(); k = next(k for k in keys[:8] if names[k] in m)
+    drag(m[names[k]], u[names[keys[9]]]); l = layout(); check("an app dragged from App Library to the Dock leaves its page", k in l["dock"] and item(l, k) is None, l["dock"])
 
 
 def part_look():

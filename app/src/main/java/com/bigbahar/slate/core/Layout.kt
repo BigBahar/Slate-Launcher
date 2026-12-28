@@ -65,7 +65,8 @@ data class Layout(
 
     // --- adding and removing ---
 
-    fun addApp(app: String, side: Side = Side.LAND, at: Pos? = null) = add({ AppItem(it, app) }, side, at)
+    /** An app is in one place at a time, so adding it takes it from wherever it was. */
+    fun addApp(app: String, side: Side = Side.LAND, at: Pos? = null) = add({ AppItem(it, app) }, side, at).removeApp(app, "i$nextId")
 
     fun addWidget(size: Size, kind: String, androidId: Int = 0, side: Side = Side.LAND, at: Pos? = null) =
         add({ WidgetItem(it, size, listOf(WidgetRef("$it.1", kind, androidId))) }, side, at)
@@ -79,10 +80,11 @@ data class Layout(
 
     fun remove(id: String) = copy(items = items - id, land = land - id, port = port - id).tidy()
 
-    /** The app was uninstalled: it leaves the Dock, every page and every folder. */
-    fun removeApp(app: String): Layout {
+    /** The app leaves the Dock, every page and every folder, except for the item [keep]. */
+    fun removeApp(app: String, keep: String? = null): Layout {
         var l = copy(dock = dock - app)
         for (i in items.values) l = when {
+            i.id == keep -> l
             i is AppItem && i.app == app -> l.remove(i.id)
             i is FolderItem && app in i.apps -> l.setFolder(i.id, i.apps - app)
             else -> l
@@ -155,28 +157,25 @@ data class Layout(
 
     // --- Dock ---
 
-    /** Puts an app in the Dock. When it comes from the home screen, pass its item so it leaves there. */
-    fun toDock(app: String, index: Int = dock.size, from: String? = null): Layout {
+    /** Puts an app in the Dock. It leaves the place where it was. */
+    fun toDock(app: String, index: Int = dock.size): Layout {
         val rest = dock - app
         if (rest.size >= DOCK_MAX) return this
-        val l = copy(dock = rest.toMutableList().apply { add(index.coerceIn(0, size), app) })
-        return if (from != null) l.takeOut(from, app) else l
+        return removeApp(app).copy(dock = rest.toMutableList().apply { add(index.coerceIn(0, size), app) })
     }
 
     fun undock(app: String) = copy(dock = dock - app)
 
     // --- folders ---
 
-    /** Drops an app on an app or a folder. The folder takes the target's place. */
-    fun intoFolder(app: String, target: String, from: String? = null, name: String = "Folder"): Layout {
-        if (from == target) return this
+    /** Drops an app on an app or a folder. The folder takes the target's place, and the app leaves the place where it was. */
+    fun intoFolder(app: String, target: String, name: String = "Folder"): Layout {
         val made = when (val t = items[target]) {
             is AppItem -> if (t.app == app) return this else FolderItem(target, name, listOf(t.app, app))
             is FolderItem -> if (app in t.apps) t else t.copy(apps = t.apps + app)
             else -> return this
         }
-        val l = copy(items = items + (target to made), dock = if (from == null) dock - app else dock)
-        return if (from != null) l.takeOut(from, app) else l
+        return copy(items = items + (target to made)).removeApp(app, target)
     }
 
     fun rename(folder: String, name: String): Layout {
@@ -190,18 +189,11 @@ data class Layout(
         return if (a.isEmpty()) remove(folder) else copy(items = items + (folder to (items[folder] as FolderItem).copy(apps = a)))
     }
 
-    /** Removes [app] from the item it was dragged out of. */
-    private fun takeOut(from: String, app: String): Layout = when (val i = items[from]) {
-        is AppItem -> remove(from)
-        is FolderItem -> setFolder(from, i.apps - app)
-        else -> this
-    }
-
     /** Drags an app out of a folder to a cell. */
     fun outOfFolder(folder: String, app: String, side: Side, to: Pos): Layout {
         val f = items[folder] as? FolderItem ?: return this
         if (app !in f.apps) return this
-        return addApp(app, side, to).setFolder(folder, f.apps - app)
+        return addApp(app, side, to)
     }
 
     // --- widgets and Smart Stacks ---
@@ -242,6 +234,8 @@ data class Layout(
             }
         }
         if (dock.size > DOCK_MAX || dock.distinct().size != dock.size) return "Dock has repeated or too many apps"
+        val placed = dock + items.values.flatMap { when (it) { is AppItem -> listOf(it.app); is FolderItem -> it.apps; else -> emptyList() } }
+        placed.groupBy { it }.values.firstOrNull { it.size > 1 }?.let { return "${it[0]} is in more than one place" }
         if (items.any { (k, i) -> k != i.id }) return "An item has the wrong id"
         if (items.values.any { it is FolderItem && it.apps.isEmpty() || it is WidgetItem && it.widgets.isEmpty() }) return "Empty folder or stack"
         if (items.keys.any { (it.removePrefix("i").toIntOrNull() ?: 0) >= nextId }) return "nextId is already used"

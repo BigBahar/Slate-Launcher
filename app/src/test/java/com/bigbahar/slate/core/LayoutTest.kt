@@ -36,7 +36,7 @@ class LayoutTest {
     @Test fun widestWidgetFitsPortrait() { Layout().addWidget(Size.XL, "calendar").ok() }
 
     @Test fun folderTakesThePlaceAndGoesWhenEmpty() {
-        var l = apps(3).intoFolder("app1", "i2", from = "i1").ok()
+        var l = apps(3).intoFolder("app1", "i2").ok()
         assertEquals(listOf("app2", "app1"), (l.items["i2"] as FolderItem).apps); assertNull(l.items["i1"])
         l = l.outOfFolder("i2", "app1", Side.LAND, Pos(0, 5, 4)).ok()
         assertEquals(listOf("app1", "app2", "app3"), l.allApps())
@@ -45,13 +45,20 @@ class LayoutTest {
     }
 
     @Test fun uninstallCleansEverywhere() {
-        val l = apps(3).intoFolder("app1", "i2", "i1").toDock("app1").removeApp("app1").ok()
+        val l = apps(3).intoFolder("app1", "i2").toDock("app1").removeApp("app1").ok()
         assertEquals(listOf("app2", "app3"), l.allApps())
     }
 
     @Test fun fullDockRefusesAndKeepsTheApp() {
         val full = (1..Layout.DOCK_MAX).fold(apps(1)) { l, i -> l.toDock("d$i") }
-        assertEquals(full, full.toDock("app1", from = "i1"))
+        assertEquals(full, full.toDock("app1"))
+    }
+
+    @Test fun anAppIsInOnePlaceOnly() {
+        val start = apps(4).intoFolder("app1", "i2").ok()
+        for (l in listOf(start.toDock("app1"), start.toDock("app3"), start.toDock("app3").addApp("app3"), start.intoFolder("app1", "i4"), start.addApp("app1"), start.toDock("app1").intoFolder("app1", "i3")))
+            assertEquals(listOf("app1", "app2", "app3", "app4"), l.ok().allApps())
+        assertNotNull(start.copy(dock = listOf("app1")).problem())
     }
 
     @Test fun stacksOnlyEqualSizes() {
@@ -72,10 +79,10 @@ class LayoutTest {
                 l = when (r.nextInt(7)) {
                     5 -> l.movePage(side, r.nextInt(3), r.nextInt(3))
                     6 -> l.hidePage(side, r.nextInt(3), r.nextBoolean())
-                    0 -> if (i is AppItem) l.intoFolder(i.app, l.items.keys.random(r), id) else l
+                    0 -> if (i is AppItem) l.intoFolder(i.app, l.items.keys.random(r)) else l
                     1 -> if (i is FolderItem) l.outOfFolder(id, i.apps.random(r), side, to) else l
                     2 -> if (i is WidgetItem) l.resize(id, Size.entries.random(r), side) else l
-                    3 -> if (i is AppItem) l.toDock(i.app, r.nextInt(5), id) else l
+                    3 -> if (i is AppItem) l.toDock(i.app, r.nextInt(5)) else l
                     else -> l.move(id, side, to)
                 }
                 assertNull("seed $seed", l.problem()); assertEquals("seed $seed", want, l.allApps())

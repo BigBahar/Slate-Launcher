@@ -17,6 +17,7 @@ class HomeActivity : ComponentActivity() {
         super.onCreate(b)
         // The wallpaper is Slate's own, so the status bar text is always light on it.
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+        Home.language(resources.configuration.locales.toLanguageTags())
         setContent { SlateTheme { HomeScreen(this) } }
     }
 

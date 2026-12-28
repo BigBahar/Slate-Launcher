@@ -124,7 +124,7 @@ fun Modifier.spot(st: HomeState, s: Spot): Modifier = onGloballyPositioned { st.
 @Composable fun rememberStyle(): Icons.Style {
     val s = Home.settings; val dark = LocalInk.current.dark
     return remember(s.look, dark, s.tintHue, s.tintSaturation) {
-        Icons.Style(s.look, dark, if (s.look == Look.TINTED) android.graphics.Color.HSVToColor(floatArrayOf(s.tintHue, s.tintSaturation, 1f)) else 0)
+        Icons.Style(s.look, dark, if (s.look == Look.TINTED) android.graphics.Color.HSVToColor(floatArrayOf((s.tintHue / 3).toInt() * 3f, (s.tintSaturation * 25).toInt() / 25f, 1f)) else 0)
     }
 }
 
@@ -144,10 +144,13 @@ fun Modifier.spot(st: HomeState, s: Spot): Modifier = onGloballyPositioned { st.
     Column(modifier.semantics(true) {
         role = Role.Button; contentDescription = title
         onClick("Open") { st.tap(s); true }; onLongClick("Options") { st.hold(s); true }
-    }.onKeyEvent { if (it.type == KeyEventType.KeyUp && (it.key == Key.Enter || it.key == Key.Spacebar || it.key == Key.DirectionCenter)) { st.tap(s); true } else false }
+    }.onKeyEvent {
+        // The Menu key or Shift+F10 opens the hold menu, as it does on a computer.
+        if (it.key == Key.Menu || (it.key == Key.F10 && it.isShiftPressed)) { if (it.type == KeyEventType.KeyUp) st.hold(s); return@onKeyEvent true }
+        if (it.type == KeyEventType.KeyUp && (it.key == Key.Enter || it.key == Key.Spacebar || it.key == Key.DirectionCenter)) { st.tap(s); true } else false }
         .focusable(interactionSource = src), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.spot(st, s).graphicsLayer { scaleX = k; scaleY = k; if (st.lifted(s)) alpha = 0f; if (st.pressed == s) { colorFilter = ColorFilter.tint(Color(0x33000000), BlendMode.SrcAtop) } }
-            .then(if (focus) Modifier.border(2.dp, Color.White, RoundedCornerShape(size * 0.28f)) else Modifier)) { picture() }
+            .then(if (focus) Modifier.border(4.dp, Color(0xB3000000), RoundedCornerShape(size * 0.28f)).border(2.5.dp, Color.White, RoundedCornerShape(size * 0.28f)) else Modifier)) { picture() }
         if (named) Words(title, Modifier.padding(top = 5.dp).widthIn(max = size * 1.75f).clearAndSetSemantics { }, 12.5.sp, weight = FontWeight.Medium, lines = 1, align = TextAlign.Center, onWallpaper = onWallpaper)
     }
 }

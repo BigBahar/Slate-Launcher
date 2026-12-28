@@ -69,7 +69,12 @@ object Wallpaper {
     }
 
     /** Slate's own wallpaper: slow folds of colour, drawn here so that no picture has to ship. */
-    private fun standard(): Bitmap {
+    private fun standard(): Bitmap = runCatching { folds() }.getOrElse {
+        Log.w("Slate", "own wallpaper not drawn", it)
+        Bitmap.createBitmap(1600, 1600, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF0B2733.toInt()) }
+    }
+
+    private fun folds(): Bitmap {
         val w = 1600; val h = 1600
         val shader = RuntimeShader("""
             uniform float2 size;

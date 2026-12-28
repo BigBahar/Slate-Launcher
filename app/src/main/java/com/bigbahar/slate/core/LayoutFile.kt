@@ -12,7 +12,8 @@ class LayoutFile(private val dir: File) {
     private val main = File(dir, "layout.json")
     private val backup = File(dir, "layout.bak.json")
 
-    fun load(): Layout? = read(main) ?: read(backup)
+    /** When neither file can be read, a copy is kept, because the next save replaces them. */
+    fun load(): Layout? = read(main) ?: read(backup) ?: null.also { if (main.exists()) runCatching { main.copyTo(File(dir, "layout.damaged.json"), overwrite = true) } }
 
     @Synchronized fun save(l: Layout) {
         l.problem()?.let { throw IllegalArgumentException(it) }
