@@ -14,6 +14,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import com.bigbahar.slate.Home
+import com.bigbahar.slate.Widgets
 import com.bigbahar.slate.core.*
 import com.bigbahar.slate.core.Layout as Desk
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,7 @@ sealed interface Spot {
     data class Recent(override val app: String) : Spot
     data class InFolder(val folder: String, override val app: String) : Spot
     data class InLibrary(override val app: String, val group: String) : Spot
+    data class InToday(val id: String) : Spot { override val app: String? = null }
     data object LibraryButton : Spot { override val app: String? = null }
 }
 
@@ -45,7 +47,7 @@ class Drag(val from: Spot, val item: Item?, val start: Rect, val grab: Offset, a
     val centre get() = topLeft + Offset(start.width / 2, start.height / 2)
 }
 
-enum class Sheet { WELCOME, CUSTOMIZE, PAGES, SETTINGS, PICK_COLOUR }
+enum class Sheet { WELCOME, CUSTOMIZE, PAGES, SETTINGS, PICK_COLOUR, WIDGETS, WIDGET }
 
 /** Where everything goes, in pixels from the top left of the screen. */
 class Geo(val screen: Size, val density: Float, val top: Float, val bottom: Float, val rtl: Boolean, val large: Boolean) {
@@ -63,6 +65,8 @@ class Geo(val screen: Size, val density: Float, val top: Float, val bottom: Floa
         val x = if (rtl) side.cols - p.x - w else p.x
         return Rect(Offset(grid.left + x * cell.width, grid.top + p.y * cell.height), Size(w * cell.width, h * cell.height))
     }
+    /** A widget reaches from the edge of its first icon to the edge of its last one. */
+    fun widgetRect(p: Pos, w: Int, h: Int): Rect = rect(p, w, h).let { Rect(it.left + (cell.width - icon) / 2, it.top + iconTop, it.right - (cell.width - icon) / 2, it.bottom - iconTop) }
     /** The picture part of a one-cell item. */
     fun iconRect(p: Pos): Rect = rect(p, 1, 1).let { Rect(Offset(it.center.x - icon / 2, it.top + iconTop), Size(icon, icon)) }
     val iconTop = if (large) (cell.height - icon) / 2 else (cell.height - icon - dp(24f)) / 2
@@ -95,6 +99,15 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
     var searching by mutableStateOf(false)
     val pull = Animatable(0f)
     var folderRect = Rect.Zero
+    /** 0 when Today View is away, 1 when it is on screen. */
+    val today = Animatable(0f)
+    var todayOpen by mutableStateOf(false)
+    var addToToday = false
+    /** The widget whose settings are open. */
+    var widget by mutableStateOf<String?>(null)
+    val stackAt = HashMap<String, Int>()
+    var askCalendar: () -> Unit = {}
+    var askPhotos: () -> Unit = {}
     var launch: (Spot, Rect) -> Unit = { _, _ -> }
     private var dwell: Job? = null
 
@@ -113,13 +126,14 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
 
     fun hit(p: Offset): Spot? {
         fun find(f: (Spot) -> Boolean) = spots.entries.firstOrNull { (s, r) -> f(s) && r.contains(p) }?.key
+        if (todayOpen) return find { it is Spot.InToday }
         folder?.let { id -> return find { it is Spot.InFolder && it.folder == id } }
         return find { it is Spot.InDock || it is Spot.Recent || it is Spot.LibraryButton } ?: if (onLibrary) find { it is Spot.InLibrary } else find { it is Spot.OnPage }
     }
 
     fun closeAll(): Boolean {
-        val any = menu != null || sheet != null || searching || folder != null || editing
-        menu = null; sheet = null; folder = null; renaming = false; editing = false; closeSearch()
+        val any = menu != null || sheet != null || searching || folder != null || editing || todayOpen
+        closeToday(); menu = null; sheet = null; folder = null; renaming = false; editing = false; closeSearch()
         return any
     }
 
@@ -130,6 +144,7 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
             sheet == Sheet.PICK_COLOUR -> sheet = Sheet.CUSTOMIZE
             sheet != null -> sheet = null
             searching -> closeSearch()
+            todayOpen -> closeToday()
             folder != null -> { folder = null; renaming = false }
             editing -> editing = false
             pager.currentPage != 0 -> scope.launch { pager.animateScrollToPage(0) }
@@ -138,6 +153,51 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
 
     fun goHome() { if (!closeAll()) scope.launch { pager.animateScrollToPage(0) } }
     fun goLibrary() { folder = null; scope.launch { pager.animateScrollToPage(slots.lastIndex) } }
+    // --- Today View and widgets ---
+
+    private var todayJob: Job? = null
+    /** Where the finger has Today View. Several moves can arrive before the next frame, so it is kept apart from [today]. */
+    private var todayAt: Float? = null
+    fun openToday() { todayOpen = true; menu = null; editing = false; todayTo(1f, 0f) }
+    fun closeToday() { if (todayOpen || today.value > 0f) { todayOpen = false; todayTo(0f, 0f) } }
+    private fun todayTo(to: Float, speed: Float) { todayJob?.cancel(); todayJob = scope.launch { today.animateTo(to, calm(0.35f), speed) } }
+    private val reach get() = minOf(520 * geo.density, geo.screen.width)
+    /** Follows the finger. [dx] is positive towards the open side. */
+    fun moveToday(dx: Float) { todayJob?.cancel(); val to = ((todayAt ?: today.value) + dx / reach).coerceIn(0f, 1f); todayAt = to; todayJob = scope.launch { today.snapTo(to) } }
+    fun settleToday(speed: Float) {
+        // Where it would come to rest. A quarter of the way is enough: a stutter can hide the end of a quick swipe, and its speed.
+        val rest = (todayAt ?: today.value) + speed * 0.25f / reach
+        val open = rest > if (todayOpen) 0.75f else 0.25f
+        todayAt = null
+        todayOpen = open; todayTo(if (open) 1f else 0f, speed / reach)
+    }
+
+    fun widgetOf(s: Spot?): WidgetItem? = when (s) { is Spot.OnPage -> Home.layout.widget(s.id); is Spot.InToday -> Home.layout.widget(s.id); else -> null }
+    /** The widget of a stack that is on top now. */
+    fun front(w: WidgetItem) = w.widgets[(stackAt[w.id] ?: 0).coerceIn(w.widgets.indices)]
+    fun editWidget(id: String) { widget = id; sheet = Sheet.WIDGET }
+
+    fun placeWidget(kind: String, androidId: Int, size: com.bigbahar.slate.core.Size, inToday: Boolean) {
+        val from = pageNow ?: pages.last(); val id = "i${Home.layout.nextId}"
+        Home.edit { if (inToday) it.addToday(size, kind, androidId) else it.addWidget(size, kind, androidId, side, from = from) }
+        sheet = null; com.bigbahar.slate.Live.tick()
+        if (inToday) openToday() else { closeToday(); editing = true; val page = Home.layout.positions(side)[id]?.page; scope.launch { withFrameNanos {}; pager.animateScrollToPage(slots.indexOf(page).coerceAtLeast(0)) } }
+    }
+
+    private fun tapWidget(item: WidgetItem) {
+        val w = front(item); val c = context as com.bigbahar.slate.HomeActivity
+        fun go(i: android.content.Intent) { runCatching { c.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        fun main(category: String) = go(android.content.Intent.makeMainSelectorActivity(android.content.Intent.ACTION_MAIN, category))
+        when (com.bigbahar.slate.Own.of(w.kind)) {
+            com.bigbahar.slate.Own.CLOCK -> go(android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
+            com.bigbahar.slate.Own.CALENDAR -> if (com.bigbahar.slate.Live.calendarAllowed) main(android.content.Intent.CATEGORY_APP_CALENDAR) else askCalendar()
+            com.bigbahar.slate.Own.BATTERY -> go(android.content.Intent(android.content.Intent.ACTION_POWER_USAGE_SUMMARY))
+            com.bigbahar.slate.Own.WEATHER -> editWidget(item.id)
+            com.bigbahar.slate.Own.PHOTOS -> if (com.bigbahar.slate.Photos.files.isEmpty()) askPhotos() else main(android.content.Intent.CATEGORY_APP_GALLERY)
+            null -> if (Widgets.info(w.androidId) == null) Widgets.provider(w.kind)?.let { p -> Widgets.connect(c, p) { n -> Home.edit { it.rebind(w.id, n) } } }
+        }
+    }
+
     fun openSearch() { searching = true; scope.launch { pull.animateTo(1f, calm(0.3f)) } }
     fun closeSearch() { searching = false; scope.launch { pull.animateTo(0f, calm(0.25f)) } }
 
@@ -145,6 +205,8 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
         when {
             s is Spot.LibraryButton -> goLibrary()
             s is Spot.OnPage && Home.layout.items[s.id] is FolderItem -> folder = s.id
+            widgetOf(s) != null -> widgetOf(s)!!.let { if (editing) editWidget(it.id) else tapWidget(it) }
+            s == null && todayOpen -> closeToday()
             s?.app != null && !editing -> launch(s, spots[s] ?: Rect.Zero)
             s == null && folder != null -> { folder = null; renaming = false }
             s == null && editing -> editing = false
@@ -153,7 +215,7 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
 
     fun hold(s: Spot?) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        if (s == null) { if (folder == null && !onLibrary) editing = true }
+        if (s == null) { if (!todayOpen && folder == null && !onLibrary) editing = true }
         else if (!editing && s != Spot.LibraryButton) menu = s to (spots[s] ?: Rect.Zero)
     }
 
@@ -161,6 +223,7 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
 
     fun lift(s: Spot, finger: Offset) {
         val r = spots[s] ?: return
+        if (s is Spot.InToday) return // its order is changed from the menu
         menu = null
         if (s is Spot.Recent || s is Spot.LibraryButton) return
         haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
@@ -202,6 +265,10 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
             val under = Home.layout.itemAt(side, page, cell.x, cell.y)
             if (under != null && under != (d.from as? Spot.OnPage)?.id && Home.layout.items[under] !is WidgetItem && (geo.iconRect(cell).center - c).getDistance() < geo.icon * 0.36f) return Drop.Into(under)
         }
+        // The middle of a widget of the same size: they become a stack.
+        val on = (d.item as? WidgetItem)?.let { m -> Home.layout.onPage(side, page).firstOrNull { o -> o != m.id && (Home.layout.items[o] as? WidgetItem)?.let { it.size == m.size && it.widgets.size + m.widgets.size <= Desk.STACK_MAX } == true &&
+            geo.widgetRect(Home.layout.positions(side).getValue(o), w, h).let { r -> (r.center - c).getDistance() < minOf(r.width, r.height) * 0.28f } } }
+        if (on != null) return Drop.Into(on)
         return Drop.Cell(cell)
     }
 
@@ -217,7 +284,7 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
         return when (t) {
             is Drop.Slot -> (d.from as Spot.InFolder).let { f -> l.setFolder(f.folder, ((l.items[f.folder] as FolderItem).apps - f.app).toMutableList().apply { add(t.index.coerceIn(0, size), f.app) }) }
             is Drop.Dock -> l.toDock(app ?: return l, t.index)
-            is Drop.Into -> if (app == null) l else l.intoFolder(app, t.id, folderName(app, t.id))
+            is Drop.Into -> if (d.item is WidgetItem) l.stack(d.item.id, t.id) else if (app == null) l else l.intoFolder(app, t.id, folderName(app, t.id))
             is Drop.Cell -> when (val f = d.from) {
                 is Spot.OnPage -> l.move(f.id, side, t.pos)
                 is Spot.InFolder -> l.outOfFolder(f.folder, f.app, side, t.pos)
@@ -249,7 +316,7 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
             else -> d.from
         }
         val end = when (t) {
-            is Drop.Cell -> l.positions(side)[(spot as Spot.OnPage).id]?.let { p -> if (d.item is WidgetItem) l.span(spot.id, side).let { geo.rect(p, it.first, it.second) } else geo.iconRect(p) }
+            is Drop.Cell -> l.positions(side)[(spot as Spot.OnPage).id]?.let { p -> if (d.item is WidgetItem) l.span(spot.id, side).let { geo.widgetRect(p, it.first, it.second) } else geo.iconRect(p) }
             is Drop.Into -> l.positions(side)[t.id]?.let(geo::iconRect)
             is Drop.Dock, is Drop.Slot -> null
             else -> d.start
@@ -270,8 +337,12 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
     suspend fun PointerInputScope.gestures(hold: Long, slop: Float) = awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         // A button, or a page that is still moving, already took this touch.
-        if (down.isConsumed || busy) return@awaitEachGesture
-        val spot = hit(down.position); val now = editing && spot != null && spot !is Spot.LibraryButton && spot !is Spot.Recent
+        // An Android widget takes the first touch too, but holding it and pulling down past it still belong to the home screen.
+        val spot = if (busy) return@awaitEachGesture else hit(down.position)
+        val android = widgetOf(spot)?.let(::front)?.takeIf { Widgets.isAndroid(it.kind) }
+        if (down.isConsumed && android == null) return@awaitEachGesture
+        val noPull = todayOpen || (widgetOf(spot)?.widgets?.size ?: 0) > 1 || android != null && Widgets.scrolls(android.androidId)
+        val now = editing && !todayOpen && spot != null && spot !is Spot.LibraryButton && spot !is Spot.Recent
         pressed = spot
         val what = withTimeoutOrNull(if (now) Long.MAX_VALUE / 4 else hold) {
             while (true) {
@@ -281,8 +352,8 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
                 if (!c.pressed) return@withTimeoutOrNull if (c.isConsumed) Act.NOTHING else Act.TAP
                 val m = c.position - down.position
                 if (now) { if (m.getDistance() > slop) { c.consume(); return@withTimeoutOrNull Act.DRAG } }
-                else if (c.isConsumed) return@withTimeoutOrNull Act.NOTHING
-                else if (m.getDistance() > slop) return@withTimeoutOrNull if (m.y > 0 && m.y > 1.5f * abs(m.x) && folder == null && !editing && !onLibrary) Act.PULL else if (abs(m.x) > abs(m.y)) continue else Act.NOTHING
+                else if (c.isConsumed && (android == null || m.getDistance() > slop && noPull)) return@withTimeoutOrNull Act.NOTHING
+                else if (m.getDistance() > slop) return@withTimeoutOrNull if (m.y > 0 && m.y > 1.5f * abs(m.x) && folder == null && !editing && !onLibrary && !noPull) Act.PULL else if (abs(m.x) > abs(m.y)) continue else Act.NOTHING
             }
             @Suppress("UNREACHABLE_CODE") Act.NOTHING
         }

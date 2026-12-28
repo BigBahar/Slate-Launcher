@@ -40,6 +40,8 @@ data class Layout(
     val nextId: Int = 1,
     val landHidden: Set<Int> = emptySet(),
     val portHidden: Set<Int> = emptySet(),
+    /** The widgets in Today View, from top to bottom. */
+    val today: List<WidgetItem> = emptyList(),
 ) {
     fun hidden(side: Side) = if (side == Side.LAND) landHidden else portHidden
     fun visiblePages(side: Side) = (0 until pages(side)) - hidden(side)
@@ -68,17 +70,18 @@ data class Layout(
     /** An app is in one place at a time, so adding it takes it from wherever it was. */
     fun addApp(app: String, side: Side = Side.LAND, at: Pos? = null) = add({ AppItem(it, app) }, side, at).removeApp(app, "i$nextId")
 
-    fun addWidget(size: Size, kind: String, androidId: Int = 0, side: Side = Side.LAND, at: Pos? = null) =
-        add({ WidgetItem(it, size, listOf(WidgetRef("$it.1", kind, androidId))) }, side, at)
+    fun addWidget(size: Size, kind: String, androidId: Int = 0, side: Side = Side.LAND, at: Pos? = null, from: Int? = null) =
+        add({ WidgetItem(it, size, listOf(WidgetRef("$it.1", kind, androidId))) }, side, at, from)
 
-    private fun add(make: (String) -> Item, side: Side, at: Pos?): Layout {
+    /** [at] is an exact place, and others make room. [from] only says on which page to start looking for a free one. */
+    private fun add(make: (String) -> Item, side: Side, at: Pos?, from: Int? = null): Layout {
         val id = "i$nextId"
         var l = copy(items = items + (id to make(id)), nextId = nextId + 1)
-        for (s in Side.entries) l = l.settle(s, listOf(id), if (s == side && at != null) at.page.coerceIn(0, pages(s)) else visiblePages(s).first())
+        for (s in Side.entries) l = l.settle(s, listOf(id), if (s == side && at != null) at.page.coerceIn(0, pages(s)) else if (s == side && from in visiblePages(s)) from!! else visiblePages(s).first())
         return if (at != null) l.move(id, side, at) else l
     }
 
-    fun remove(id: String) = copy(items = items - id, land = land - id, port = port - id).tidy()
+    fun remove(id: String) = copy(items = items - id, land = land - id, port = port - id, today = today.filter { it.id != id }).tidy()
 
     /** The app leaves the Dock, every page and every folder, except for the item [keep]. */
     fun removeApp(app: String, keep: String? = null): Layout {
@@ -199,8 +202,9 @@ data class Layout(
     // --- widgets and Smart Stacks ---
 
     fun resize(id: String, size: Size, side: Side): Layout {
-        val i = items[id] as? WidgetItem ?: return this
-        var l = copy(items = items + (id to i.copy(size = size)))
+        val i = widget(id) ?: return this
+        if (id !in items) return if (size == Size.XL) this else put(i.copy(size = size))
+        var l = put(i.copy(size = size))
         for (s in Side.entries) l = l.move(id, s, l.positions(s).getValue(id))
         return l
     }
@@ -214,10 +218,36 @@ data class Layout(
     }
 
     fun unstack(id: String, widget: String): Layout {
-        val i = items[id] as? WidgetItem ?: return this
+        val i = widget(id) ?: return this
         val rest = i.widgets.filter { it.id != widget }
-        return if (rest.isEmpty()) remove(id) else copy(items = items + (id to i.copy(widgets = rest)))
+        return if (rest.isEmpty()) remove(id) else put(i.copy(widgets = rest))
     }
+
+    /** Moves a widget inside its stack. */
+    fun stackOrder(id: String, widget: String, index: Int): Layout {
+        val i = widget(id) ?: return this; val w = i.widgets.firstOrNull { it.id == widget } ?: return this
+        return put(i.copy(widgets = (i.widgets - w).toMutableList().apply { add(index.coerceIn(0, size), w) }))
+    }
+
+    /** The widget or stack with this id, on a page or in Today View. */
+    fun widget(id: String): WidgetItem? = items[id] as? WidgetItem ?: today.firstOrNull { it.id == id }
+    val widgets get() = items.values.filterIsInstance<WidgetItem>() + today
+    private fun put(w: WidgetItem) = if (w.id in items) copy(items = items + (w.id to w)) else copy(today = today.map { if (it.id == w.id) w else it })
+
+    /** Today View is four cells wide, so the widest size does not fit there. */
+    fun addToday(size: Size, kind: String, androidId: Int = 0): Layout {
+        val id = "i$nextId"
+        return copy(today = today + WidgetItem(id, if (size == Size.XL) Size.L else size, listOf(WidgetRef("$id.1", kind, androidId))), nextId = nextId + 1)
+    }
+
+    fun moveToday(id: String, index: Int): Layout {
+        val w = today.firstOrNull { it.id == id } ?: return this
+        return copy(today = (today - w).toMutableList().apply { add(index.coerceIn(0, size), w) })
+    }
+
+    /** Gives a widget another Android widget id, after it had to be connected again. */
+    fun rebind(widget: String, androidId: Int): Layout =
+        widgets.filter { i -> i.widgets.any { it.id == widget } }.fold(this) { l, i -> l.put(i.copy(widgets = i.widgets.map { if (it.id == widget) it.copy(androidId = androidId) else it })) }
 
     /** What is wrong with this layout, or null. Checked on everything read from a file or the command line. */
     fun problem(): String? {
@@ -237,8 +267,15 @@ data class Layout(
         val placed = dock + items.values.flatMap { when (it) { is AppItem -> listOf(it.app); is FolderItem -> it.apps; else -> emptyList() } }
         placed.groupBy { it }.values.firstOrNull { it.size > 1 }?.let { return "${it[0]} is in more than one place" }
         if (items.any { (k, i) -> k != i.id }) return "An item has the wrong id"
-        if (items.values.any { it is FolderItem && it.apps.isEmpty() || it is WidgetItem && it.widgets.isEmpty() }) return "Empty folder or stack"
-        if (items.keys.any { (it.removePrefix("i").toIntOrNull() ?: 0) >= nextId }) return "nextId is already used"
+        if (items.values.any { it is FolderItem && it.apps.isEmpty() } || widgets.any { it.widgets.isEmpty() }) return "Empty folder or stack"
+        if (widgets.any { it.widgets.size > STACK_MAX }) return "A stack holds at most $STACK_MAX widgets"
+        if (today.any { it.size == Size.XL }) return "Size XL does not fit in Today View"
+        val ids = items.keys + today.map { it.id }
+        if (ids.size != items.size + today.size) return "Two items have the same id"
+        val refs = widgets.flatMap { it.widgets }
+        if (refs.distinctBy { it.id }.size != refs.size) return "Two widgets have the same id"
+        refs.filter { it.androidId != 0 }.groupBy { it.androidId }.values.firstOrNull { it.size > 1 }?.let { return "Android widget ${it[0].androidId} is in more than one place" }
+        if (ids.any { (it.removePrefix("i").toIntOrNull() ?: 0) >= nextId }) return "nextId is already used"
         return null
     }
 

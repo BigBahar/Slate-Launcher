@@ -38,8 +38,8 @@ object Wallpaper {
         runCatching { WallpaperManager.getInstance(Home.app).setBitmap(p.sharp, null, true, WallpaperManager.FLAG_SYSTEM) }.onFailure { Log.w("Slate", "system wallpaper not set", it) }
     }
 
-    private fun decode(s: ImageDecoder.Source): Bitmap = ImageDecoder.decodeBitmap(s) { d, info, _ ->
-        val k = 2560f / maxOf(info.size.width, info.size.height)
+    internal fun decode(s: ImageDecoder.Source, longest: Float = 2560f): Bitmap = ImageDecoder.decodeBitmap(s) { d, info, _ ->
+        val k = longest / maxOf(info.size.width, info.size.height)
         if (k < 1) d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
         d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
     }

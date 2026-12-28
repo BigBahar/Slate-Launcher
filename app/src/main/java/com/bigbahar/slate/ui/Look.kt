@@ -1,5 +1,10 @@
 package com.bigbahar.slate.ui
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.RuntimeShader
@@ -13,7 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -77,21 +81,22 @@ object Motion {
 @Composable fun Words(
     text: String, modifier: Modifier = Modifier, size: TextUnit = 15.sp, color: Color = LocalInk.current.main, weight: FontWeight = FontWeight.Normal,
     lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Unspecified, onWallpaper: Boolean = false,
-) = BasicText(text, modifier, TextStyle(textDirection = androidx.compose.ui.text.style.TextDirection.Content,
+) = (if (size.value < 12) 12.sp else size).let { size -> BasicText(text, modifier, TextStyle(textDirection = androidx.compose.ui.text.style.TextDirection.Content,
     color = if (onWallpaper) Color.White else color, fontSize = size, fontWeight = weight, fontFamily = Inter, textAlign = align,
     lineHeight = if (size.value > 24) 1.12.em else 1.35.em, letterSpacing = if (size.value > 24) (-0.02).em else if (size.value < 13) 0.005.em else 0.em,
     shadow = if (onWallpaper) Shadow(Color(0x8C000000), Offset(0f, 1.5f), 5f) else null,
-), maxLines = lines, overflow = TextOverflow.Ellipsis)
+), maxLines = lines, overflow = TextOverflow.Ellipsis) }
 
 private const val GLASS = """
 uniform shader wall;
 uniform float2 size;
 uniform float2 origin;
 uniform float radius;
+uniform float power;
 uniform float band;
 uniform float px;
 layout(color) uniform half4 tint;
-float box(float2 q) { float2 d = abs(q) - size * 0.5 + radius; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - radius; }
+float box(float2 q) { float2 d = abs(q) - size * 0.5 + radius; float2 e = max(d, 0.0); return pow(pow(e.x, power) + pow(e.y, power), 1.0 / power) + min(max(d.x, d.y), 0.0) - radius; }
 half4 main(float2 p) {
     float2 q = p - size * 0.5;
     float d = box(q);
@@ -110,11 +115,37 @@ half4 main(float2 p) {
     return half4(clamp(c, 0.0, 1.0), 1.0) * cover;
 }"""
 
+/** Corners that start turning early and gently, like those of the icons. A shape as round as it can be stays a plain pill. */
+class Smooth(private val radius: Dp) : Shape {
+    override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): Outline {
+        val (r, p) = curve(with(density) { radius.toPx() }, size.minDimension); val w = size.width; val h = size.height
+        if (r <= 0f) return Outline.Rectangle(androidx.compose.ui.geometry.Rect(Offset.Zero, size))
+        val path = Path(); val steps = 16
+        // One corner, from the side at u = 0 to the side at v = 0; the four are that one, turned.
+        fun corner(at: (Float, Float) -> Offset) { for (i in 0..steps) {
+            val t = i * Math.PI / 2 / steps; fun away(x: Double) = r * (1 - Math.pow(x.coerceIn(0.0, 1.0), 2.0 / p).toFloat())
+            val o = at(away(Math.cos(t)), away(Math.sin(t))); if (path.isEmpty) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
+        } }
+        corner { u, v -> Offset(u, v) }; corner { u, v -> Offset(w - v, u) }; corner { u, v -> Offset(w - u, h - v) }; corner { u, v -> Offset(v, h - u) }
+        path.close(); return Outline.Generic(path)
+    }
+    override fun equals(other: Any?) = other is Smooth && other.radius == radius
+    override fun hashCode() = radius.hashCode()
+    companion object {
+        /** How far the corner reaches, and the power of its curve: 2 is a circle. */
+        fun curve(radius: Float, side: Float): Pair<Float, Float> {
+            if (radius <= 0f || side <= 0f) return 0f to 2f
+            val room = (side / 2 / radius).coerceIn(0f, 1.4f)
+            return radius * room to 2f + ((room - 1f) / 0.4f).coerceIn(0f, 1f)
+        }
+    }
+}
+
 /** Glass made from the blurred wallpaper: it bends the picture near its rim and catches light along the edge. */
 fun Modifier.glass(radius: Dp, tint: Color? = null): Modifier = composed {
     val ink = LocalInk.current; val pic = Wallpaper.now; val view = LocalView.current
     val colour = tint ?: ink.glass
-    if (Home.settings.solidGlass || pic == null) return@composed drawBehind { drawRoundRect(if (tint == null) ink.solid else tint.copy(alpha = 1f), cornerRadius = CornerRadius(radius.toPx().coerceAtMost(size.minDimension / 2))) }
+    if (Home.settings.solidGlass || pic == null) return@composed drawBehind { drawOutline(Smooth(radius).createOutline(size, layoutDirection, this), if (tint == null) ink.solid else tint.copy(alpha = 1f)) }
     val glass = remember { RuntimeShader(GLASS) }
     val wall = remember(pic) { BitmapShader(pic.soft, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR } }
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -126,7 +157,7 @@ fun Modifier.glass(radius: Dp, tint: Color? = null): Modifier = composed {
         wall.setLocalMatrix(Matrix().apply { setScale(k, k); postTranslate((w - pic.soft.width * k) / 2, (h - pic.soft.height * k) / 2) })
         glass.setInputShader("wall", wall)
         glass.setFloatUniform("size", size.width, size.height); glass.setFloatUniform("origin", origin.x, origin.y)
-        glass.setFloatUniform("radius", radius.toPx().coerceAtMost(size.minDimension / 2)); glass.setFloatUniform("band", minOf(22.dp.toPx(), size.minDimension / 2)); glass.setFloatUniform("px", density)
+        val (r, p) = Smooth.curve(radius.toPx(), size.minDimension); glass.setFloatUniform("radius", r); glass.setFloatUniform("power", p); glass.setFloatUniform("band", minOf(22.dp.toPx(), size.minDimension / 2)); glass.setFloatUniform("px", density)
         glass.setColorUniform("tint", android.graphics.Color.valueOf(colour.red, colour.green, colour.blue, colour.alpha))
         drawRect(ShaderBrush(glass))
     }

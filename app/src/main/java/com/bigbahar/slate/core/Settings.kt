@@ -17,6 +17,11 @@ data class Settings(
     val solidGlass: Boolean = false,
     val newAppsHome: Boolean = true,
     val autoUpdate: Boolean = true,
+    /** Numbers on icons for waiting notifications. */
+    val badges: Boolean = true,
+    val fahrenheit: Boolean = java.util.Locale.getDefault().country in setOf("US", "LR", "BS", "KY", "PW", "FM", "MH"),
+    /** The place the weather widgets show. */
+    val city: Place? = null,
     /** The first-run setup was finished. */
     val welcomed: Boolean = false,
 ) {
@@ -35,6 +40,8 @@ data class Settings(
             "solidGlass" -> copy(solidGlass = bool())
             "newAppsHome" -> copy(newAppsHome = bool())
             "welcomed" -> copy(welcomed = bool())
+            "badges" -> copy(badges = bool())
+            "fahrenheit" -> copy(fahrenheit = bool())
             "autoUpdate" -> copy(autoUpdate = bool())
             else -> throw IllegalArgumentException("Unknown setting $name")
         }

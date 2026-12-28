@@ -18,7 +18,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -51,7 +50,13 @@ enum class Sign(path: String) {
     GEAR("M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0 -6M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"),
     PICTURE("M4 5h16v14h-16zM4 16l5 -5l4 4l2.5 -2.5l4.5 4.5M15.5 8.5v0.2"), DOWN("M12 4v12M7 11.5l5 5l5 -5M5 20h14"), NEXT("M9 5l7 7l-7 7"), BACK("M15 5l-7 7l7 7"),
     WEB("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18M3 12h18M12 3c3 3 3.5 6 3.5 9s-0.5 6 -3.5 9M12 3c-3 3 -3.5 6 -3.5 9s0.5 6 3.5 9"), PERSON("M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0 -8M4.5 20c0.5 -4 3.5 -6 7.5 -6s7 2 7.5 6"),
-    SUM("M5 9h14M5 15h14"), PIPETTE("M14 5l5 5M16.5 7.5l-9 9l-3 3l0 -0.5l0.5 -2.5l9 -9M15 4c1.5 -1.5 5 2 3.5 3.5"), HIDE("M3 12c4 -7 14 -7 18 0c-4 7 -14 7 -18 0M12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0 -5M4 4l16 16");
+    SUM("M5 9h14M5 15h14"), PIPETTE("M14 5l5 5M16.5 7.5l-9 9l-3 3l0 -0.5l0.5 -2.5l9 -9M15 4c1.5 -1.5 5 2 3.5 3.5"), HIDE("M3 12c4 -7 14 -7 18 0c-4 7 -14 7 -18 0M12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0 -5M4 4l16 16"),
+    SUN("M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0 -8M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"), MOON("M19.5 14.5a8 8 0 1 1 -10 -10a6.5 6.5 0 0 0 10 10z"),
+    CLOUD("M7 18.5a4 4 0 0 1 -0.5 -8a6 6 0 0 1 11.5 1a3.5 3.5 0 0 1 -0.5 7z"), FOG("M7 14.5a4 4 0 0 1 -0.5 -8a6 6 0 0 1 11.5 1a3.5 3.5 0 0 1 -0.5 7zM6 18h12M8 21h8"), RAIN("M7 14.5a4 4 0 0 1 -0.5 -8a6 6 0 0 1 11.5 1a3.5 3.5 0 0 1 -0.5 7zM8.5 18l-1 3M12.5 18l-1 3M16.5 18l-1 3"),
+    SNOW("M7 14.5a4 4 0 0 1 -0.5 -8a6 6 0 0 1 11.5 1a3.5 3.5 0 0 1 -0.5 7zM8 18.5v0.2M12 20.5v0.2M16 18.5v0.2"), STORM("M7 14.5a4 4 0 0 1 -0.5 -8a6 6 0 0 1 11.5 1a3.5 3.5 0 0 1 -0.5 7zM13 14.5l-2.5 3.5h3l-2.5 3.5"),
+    PART("M8 3.5v1.2M3 8.5h1.2M4.5 5l0.9 0.9M11.5 5l-0.9 0.9M5.5 11a3.2 3.2 0 1 1 5.6 -2.9M9 19a3.4 3.4 0 0 1 -0.4 -6.8a5.2 5.2 0 0 1 10 0.8a3 3 0 0 1 -0.4 6z"),
+    BOLT("M13 3l-7 11h5.5l-1 7l7 -11h-5.5z"), TABLET("M6 3h12a1.5 1.5 0 0 1 1.5 1.5v15a1.5 1.5 0 0 1 -1.5 1.5h-12a1.5 1.5 0 0 1 -1.5 -1.5v-15a1.5 1.5 0 0 1 1.5 -1.5M10.5 18h3"),
+    CLOCK("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18M12 7v5l3.5 2"), WIDGETS("M4 4h7v7h-7zM14 4h6v7h-6zM4 14h16v6h-16z"), UP("M5 15l7 -7l7 7"), LOWER("M5 9l7 7l7 -7");
     val shape = PathParser().parsePathString(path).toPath()
 }
 
@@ -69,7 +74,7 @@ fun Modifier.press(label: String? = null, enabled: Boolean = true, radius: Dp = 
     val down by src.collectIsPressedAsState(); val focus by src.collectIsFocusedAsState()
     val k by animateFloatAsState(if (down && LocalMotion.current) 0.96f else 1f, calm(0.2f), label = "press")
     graphicsLayer { scaleX = k; scaleY = k; alpha = if (!enabled) 0.45f else if (down) 0.8f else 1f }
-        .then(if (focus) Modifier.border(2.dp, LocalInk.current.accent, RoundedCornerShape(radius)) else Modifier)
+        .then(if (focus) Modifier.border(2.dp, LocalInk.current.accent, Smooth(radius)) else Modifier)
         .clickable(src, null, enabled, label, role, onClick)
 }
 
@@ -91,9 +96,9 @@ fun Modifier.press(label: String? = null, enabled: Boolean = true, radius: Dp = 
 @Composable fun SwitchRow(title: String, note: String?, on: Boolean, onChange: (Boolean) -> Unit) {
     val ink = LocalInk.current; val src = remember { MutableInteractionSource() }; val focus by src.collectIsFocusedAsState()
     Row(Modifier.fillMaxWidth().toggleable(on, src, null, role = Role.Switch, onValueChange = onChange)
-        .then(if (focus) Modifier.border(2.dp, ink.accent, RoundedCornerShape(12.dp)) else Modifier).heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 10.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        .then(if (focus) Modifier.border(2.dp, ink.accent, Smooth(12.dp)) else Modifier).heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 10.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Words(title); if (note != null) Words(note, size = 13.sp, color = ink.soft) }
-        val x by animateDpAsState(if (on) 23.dp else 3.dp, calm(0.25f), label = "switch")
+        val x by animateDpAsState(if (on) 23.dp else 3.dp, if (LocalMotion.current) calm(0.25f) else androidx.compose.animation.core.snap(), label = "switch")
         Box(Modifier.size(52.dp, 32.dp).background(if (on) ink.accent else ink.fill, CircleShape).then(if (on) Modifier else Modifier.border(1.dp, ink.soft.copy(alpha = 0.55f), CircleShape))) {
             Box(Modifier.offset(x, 3.dp).size(26.dp).background(if (on) ink.onAccent else ink.main, CircleShape))
         }
@@ -103,11 +108,11 @@ fun Modifier.press(label: String? = null, enabled: Boolean = true, radius: Dp = 
 /** A segmented choice. */
 @Composable fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
     val ink = LocalInk.current
-    Row(modifier.background(ink.fill, RoundedCornerShape(16.dp)).padding(3.dp).selectableGroup()) {
+    Row(modifier.background(ink.fill, Smooth(16.dp)).padding(3.dp).selectableGroup()) {
         for ((v, name) in options) {
             val on = v == now; val src = remember { MutableInteractionSource() }; val focus by src.collectIsFocusedAsState()
-            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(13.dp)).background(if (on) ink.accent else Color.Transparent)
-                .then(if (focus) Modifier.border(2.dp, ink.main, RoundedCornerShape(13.dp)) else Modifier).selectable(on, src, null, role = Role.RadioButton) { onPick(v) }.padding(horizontal = 6.dp), Alignment.Center) {
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(Smooth(13.dp)).background(if (on) ink.accent else Color.Transparent)
+                .then(if (focus) Modifier.border(2.dp, ink.main, Smooth(13.dp)) else Modifier).selectable(on, src, null, role = Role.RadioButton) { onPick(v) }.padding(horizontal = 6.dp), Alignment.Center) {
                 Words(name, size = 14.sp, color = if (on) ink.onAccent else ink.main, weight = FontWeight.Medium, lines = 1)
             }
         }
@@ -129,7 +134,7 @@ fun Modifier.press(label: String? = null, enabled: Boolean = true, radius: Dp = 
             else -> return@onKeyEvent false
         }
         if (it.type == KeyEventType.KeyDown) change(to.coerceIn(0f, 1f)); true
-    }.focusable(interactionSource = src).then(if (focus) Modifier.border(2.dp, ink.accent, RoundedCornerShape(16.dp)) else Modifier).pointerInput(rtl) {
+    }.focusable(interactionSource = src).then(if (focus) Modifier.border(2.dp, ink.accent, Smooth(16.dp)) else Modifier).pointerInput(rtl) {
         fun at(x: Float) { val r = 15.dp.toPx(); val f = ((x - r) / (size.width - 2 * r)).coerceIn(0f, 1f); change(if (rtl) 1 - f else f) }
         awaitEachGesture {
             val d = awaitFirstDown(); d.consume(); at(d.position.x)
@@ -145,9 +150,9 @@ fun Modifier.press(label: String? = null, enabled: Boolean = true, radius: Dp = 
 
 @Composable fun Field(value: String, hint: String, modifier: Modifier = Modifier, sign: Sign? = Sign.SEARCH, size: TextUnit = 17.sp, action: ImeAction = ImeAction.Search, onDone: () -> Unit = {}, onChange: (String) -> Unit) {
     val ink = LocalInk.current; val src = remember { MutableInteractionSource() }; val focus by src.collectIsFocusedAsState()
-    BasicTextField(value, onChange, modifier, interactionSource = src, singleLine = true, textStyle = TextStyle(ink.main, size, fontFamily = Inter), cursorBrush = SolidColor(ink.accent),
+    BasicTextField(value, onChange, modifier.semantics { contentDescription = hint }, interactionSource = src, singleLine = true, textStyle = TextStyle(ink.main, size, fontFamily = Inter), cursorBrush = SolidColor(ink.accent),
         keyboardOptions = KeyboardOptions(imeAction = action), keyboardActions = KeyboardActions { onDone() }) { inner ->
-        Row(Modifier.heightIn(min = 52.dp).background(ink.fill, RoundedCornerShape(26.dp)).then(if (focus) Modifier.border(2.dp, ink.accent.copy(alpha = 0.7f), RoundedCornerShape(26.dp)) else Modifier).padding(start = 18.dp, end = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 52.dp).background(ink.fill, Smooth(26.dp)).then(if (focus) Modifier.border(2.dp, ink.accent.copy(alpha = 0.7f), Smooth(26.dp)) else Modifier).padding(start = 18.dp, end = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             if (sign != null) Icon(sign, ink.soft, 20.dp)
             Box(Modifier.weight(1f)) { if (value.isEmpty()) Words(hint, size = size, color = ink.soft, lines = 1); inner() }
             if (value.isNotEmpty()) Box(Modifier.size(48.dp).press("Clear", radius = 24.dp) { onChange("") }.semantics { contentDescription = "Clear" }, Alignment.Center) { Icon(Sign.CLOSE, ink.soft, 18.dp) } else Spacer(Modifier.size(12.dp))

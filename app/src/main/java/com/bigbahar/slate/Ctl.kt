@@ -16,7 +16,7 @@ class Ctl : BroadcastReceiver() {
         val done = goAsync()
         Thread {
             val out = try { JSONObject().put("ok", true).also { run(c, i, it) } }
-            catch (e: Exception) { val x = (e as? java.util.concurrent.ExecutionException)?.cause ?: e; JSONObject().put("ok", false).put("error", x.message ?: x.javaClass.simpleName) }
+            catch (e: Throwable) { val x = (e as? java.util.concurrent.ExecutionException)?.cause ?: e; JSONObject().put("ok", false).put("error", x.message ?: x.javaClass.simpleName) }
             done.resultCode = if (out.getBoolean("ok")) Activity.RESULT_OK else Activity.RESULT_CANCELED
             // Base64 keeps quotes and Hebrew whole on their way through `am`.
             done.resultData = android.util.Base64.encodeToString(out.toString().toByteArray(), android.util.Base64.NO_WRAP)
@@ -33,8 +33,16 @@ class Ctl : BroadcastReceiver() {
         fun side() = if (a.optString("side", "land") == "port") Side.PORT else Side.LAND
         fun pos() = if (a.has("x")) Pos(a.optInt("page"), a.getInt("x"), a.getInt("y")) else null
         fun app(k: String = "app"): String = find(s(k))
-        fun item(k: String = "item"): String = s(k).let { v -> if (v in Home.layout.items) v else
-            Home.layout.items.values.firstOrNull { it is AppItem && it.app == runCatching { find(v) }.getOrNull() || it is FolderItem && it.name.equals(v, true) }?.id ?: throw IllegalArgumentException("Nothing on the home screen is called $v") }
+        /** An id, or a name. An app and a widget can share a name, such as Clock: commands for widgets look at widgets first, the others last. */
+        fun item(k: String = "item", widgetFirst: Boolean = false): String { val v = s(k); if (v in Home.layout.items || Home.layout.widget(v) != null) return v
+            fun byKind() = Home.layout.widgets.filter { i -> i.widgets.any { it.kind.equals(v, true) } }.let { w -> require(w.size < 2) { "$v could be ${w.joinToString(" or ") { it.id }}" }; w.firstOrNull()?.id }
+            fun byName() = Home.layout.items.values.firstOrNull { it is AppItem && it.app == runCatching { find(v) }.getOrNull() || it is FolderItem && it.name.equals(v, true) }?.id
+            return (if (widgetFirst) byKind() ?: byName() else byName() ?: byKind()) ?: throw IllegalArgumentException("Nothing on the home screen is called $v")
+        }
+        fun widget(k: String = "item") = item(k, true).also { require(Home.layout.widget(it) != null) { "${s(k)} is not a widget" } }
+        fun size() = s("size").let { v -> Size.entries.firstOrNull { it.name.equals(v, true) } ?: throw IllegalArgumentException("size must be S, M, L or XL") }
+        /** Brings the home screen to the front, for things Android allows only there. */
+        fun front() { c.startActivity(Intent(c, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); for (n in 1..30) if (!HomeActivity.visible) Thread.sleep(100) }
         fun onShow(p: Pos?) = p.also { check(it == null || it.page !in Home.layout.hidden(side())) { "Page ${it!!.page} is hidden" } }
         fun folder(k: String = "item") = item(k).also { require(Home.layout.items[it] is FolderItem) { "${s(k)} is not a folder" } }
         fun edit(f: (Layout) -> Layout) { val before = Home.layout; Home.edit(f); r.put("changed", before != Home.layout) }
@@ -83,9 +91,53 @@ class Ctl : BroadcastReceiver() {
             "shortcuts" -> { val x = main { Home.apps.getValue(app()) }; r.put("shortcuts", JSONArray(Find.shortcuts(x).map { JSONObject().put("id", it.id).put("label", Find.name(it)) })) }
             "shortcut-open" -> { val x = main { Home.apps.getValue(app()) }; val v = s("shortcut"); val sc = Find.shortcuts(x).firstOrNull { it.id == v || Find.name(it).equals(v, true) } ?: throw IllegalArgumentException("${x.label} has no shortcut called $v")
                 // Android starts a shortcut only while the home screen is in front, as it is when someone taps one.
-                c.startActivity(Intent(c, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); for (n in 1..30) if (!HomeActivity.visible) Thread.sleep(100)
+                front()
                 check(Find.start(sc)) { "It could not be opened" }
             }
+            "widgets" -> { val all = Widgets.all(); r.put("widgets", JSONArray(Own.entries.map { JSONObject().put("kind", it.kind).put("label", it.label).put("app", "Slate").put("size", "any") } +
+                all.map { JSONObject().put("kind", it.kind).put("label", it.label).put("app", it.app).put("size", it.size.name) })) }
+            "widget-add" -> {
+                val v = s("kind"); val size = size(); val today = a.optBoolean("today"); require(!today || size != Size.XL) { "Size XL does not fit in Today View" }
+                val own = Own.entries.firstOrNull { it.kind.equals(v, true) }
+                val p = if (own != null) null else Widgets.all().filter { it.kind == v || it.kind == "android:$v" || it.label.equals(v, true) }.let { l -> require(l.isNotEmpty()) { "No widget called $v. See: slatectl widgets" }; require(l.size == 1) { "$v could be ${l.joinToString(" or ") { it.kind }}" }; l[0] }
+                main {
+                    val at = onShow(pos()); val n = if (p == null) 0 else Widgets.connect(p) ?: throw IllegalStateException("Android has not allowed Slate to add widgets. Run: slatectl allow widgets")
+                    val kind = own?.kind ?: p!!.kind; r.put("id", "i${Home.layout.nextId}").put("needsSetup", p != null && Widgets.needsSetup(p.info))
+                    edit { if (today) it.addToday(size, kind, n) else it.addWidget(size, kind, n, side(), at) }; Live.tick()
+                }
+            }
+            "widget-setup" -> {
+                val w = main { Home.layout.widget(widget())!!.widgets.filter { Widgets.isAndroid(it.kind) }.let { l -> require(l.size == 1) { if (l.isEmpty()) "Only widgets of other apps have a setup page" else "There are ${l.size} in that stack; take one out first" }; l[0] } }
+                val lost = Widgets.info(w.androidId) == null; val p = if (lost) Widgets.provider(w.kind) ?: throw IllegalStateException("Its app no longer offers this widget") else null
+                check(lost || Widgets.canSetUp(w)) { "This widget has nothing to set up" }
+                front(); main { val h = HomeActivity.now ?: throw IllegalStateException("The home screen did not open"); if (p != null) Widgets.connect(h, p) { n -> Home.edit { it.rebind(w.id, n) } } else Widgets.setUp(h, w) }
+                r.put("setupPage", p == null || Widgets.needsSetup(p.info))
+            }
+            "widget-size" -> main { val z = size(); val w = widget(); require(z != Size.XL || w in Home.layout.items) { "Size XL does not fit in Today View" }; edit { it.resize(w, z, side()) } }
+            "widget-stack" -> main { val f = widget(); val o = widget("onto"); edit { it.stack(f, o) }; check(r.getBoolean("changed")) { "They must be two widgets of the same size on the home screen, with ${Layout.STACK_MAX} at most in a stack" } }
+            "widget-unstack", "stack-order" -> main {
+                val w = widget(); val v = s("widget"); val one = Home.layout.widget(w)!!.widgets.filter { it.id == v || it.kind.equals(v, true) }.let { l -> require(l.size == 1) { if (l.isEmpty()) "$v is not in that stack" else "$v could be ${l.joinToString(" or ") { it.id }}" }; l[0].id }
+                edit { if (cmd == "stack-order") it.stackOrder(w, one, a.getInt("index")) else it.unstack(w, one) }
+            }
+            "today-move" -> main { val w = widget(); require(w !in Home.layout.items) { "${s("item")} is not in Today View" }; edit { it.moveToday(w, a.getInt("index")) } }
+            "go" -> { val v = s("where"); front(); main { (HomeActivity.now ?: throw IllegalStateException("The home screen did not open")).go(v) } }
+            "weather" -> {
+                if (a.has("city")) {
+                    val q = a.getString("city"); if (q.isEmpty()) main { Home.change { it.copy(city = null) } }
+                    else { val p = Weather.find(q); require(p.isNotEmpty()) { "No city called $q" }; r.put("others", JSONArray(p.drop(1).map { "${it.name}, ${it.area}" })); main { Home.change { it.copy(city = p[0]) } } }
+                }
+                val f = Weather.refresh(a.has("city") || a.optBoolean("refresh")); main { }
+                r.put("weather", f?.let { JSONObject(kotlinx.serialization.json.Json.encodeToString(com.bigbahar.slate.core.Forecast.serializer(), it)) } ?: JSONObject.NULL)
+            }
+            "photos" -> {
+                val dir = File(c.getExternalFilesDir(null), "photos.in")
+                if (a.optBoolean("clear")) Photos.clear()
+                if (a.optBoolean("add")) try { val f = dir.listFiles().orEmpty().sortedBy { it.name }; val n = Photos.add(f.map { android.graphics.ImageDecoder.createSource(it) }); check(n == f.size) { "$n of ${f.size} pictures were added (at most ${Photos.MAX}, and they must be pictures)" } } finally { dir.deleteRecursively() }
+                main { r.put("photos", JSONArray(Photos.files.map { it.name })) }
+            }
+            "calendar" -> { check(Live.calendarAllowed) { "Slate may not read the calendar. Run: slatectl allow calendar" }
+                r.put("events", JSONArray(Live.agenda().map { JSONObject().put("title", it.title).put("begin", it.begin).put("end", it.end).put("allDay", it.allDay) })) }
+            "badges" -> main { r.put("allowed", Badges.allowed).put("counts", JSONObject(Badges.counts as Map<*, *>)) }
             "app-info" -> main { check(Find.info(Home.apps.getValue(app()))) { "It could not be opened" } }
             "uninstall" -> main { val x = Home.apps.getValue(app()); check(Find.canUninstall(x)) { "${x.label} came with the tablet and cannot be uninstalled" }; c.startActivity(Find.uninstall(x)) }
             "open-setting" -> main { val v = s("name"); c.startActivity(Intent((Find.places.firstOrNull { it.name.equals(v, true) } ?: throw IllegalArgumentException("No setting called $v. Known: ${Find.places.joinToString { it.name }}")).action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

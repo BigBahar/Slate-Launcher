@@ -2,6 +2,9 @@ package com.bigbahar.slate.ui
 
 import android.app.ActivityOptions
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -14,8 +17,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -24,6 +27,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -37,6 +43,7 @@ import com.bigbahar.slate.*
 import com.bigbahar.slate.core.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable fun HomeScreen(activity: HomeActivity) {
@@ -64,14 +71,21 @@ import kotlinx.coroutines.withContext
         LaunchedEffect(geo.side) { st.spots.clear(); st.menu = null }
         DisposableEffect(st) {
             activity.onHome = st::goHome
+            activity.go = { st.closeAll(); when (it) { "home" -> scope.launch { pager.animateScrollToPage(0) }; "today" -> { scope.launch { pager.scrollToPage(0) }; st.openToday() } "library" -> st.goLibrary(); "search" -> st.openSearch(); "edit" -> st.editing = true; "widgets" -> { st.addToToday = false; st.sheet = Sheet.WIDGETS }; "settings" -> st.sheet = Sheet.SETTINGS } }
             st.launch = { s, r ->
                 val o = if (r == Rect.Zero) null else ActivityOptions.makeScaleUpAnimation(view, r.left.toInt(), r.top.toInt(), r.width.toInt(), r.height.toInt()).toBundle()
                 Home.open(activity, s.app!!, android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt()), o)
             }
-            onDispose { activity.onHome = {}; }
+            onDispose { activity.onHome = {}; activity.go = {} }
         }
         LaunchedEffect(Unit) { if (!Home.settings.welcomed) st.sheet = Sheet.WELCOME }
         BackHandler { st.back() }
+        val calendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            if (ok) Live.readEvents() else if (!activity.shouldShowRequestPermissionRationale(android.Manifest.permission.READ_CALENDAR)) // Android no longer asks, so show its page
+                runCatching { activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${activity.packageName}"))) }
+        }
+        val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(Photos.MAX)) { l -> if (l.isNotEmpty()) scope.launch(Dispatchers.IO) { Photos.pick(l) } }
+        SideEffect { st.askCalendar = { calendar.launch(android.Manifest.permission.READ_CALENDAR) }; st.askPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
 
         Wallpaper.now?.let { Image(remember(it) { it.sharp.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
 
@@ -81,9 +95,9 @@ import kotlinx.coroutines.withContext
             val behind = st.folder != null || st.menu != null || st.sheet == Sheet.SETTINGS || st.sheet == Sheet.WELCOME || st.sheet == Sheet.PAGES
             LaunchedEffect(behind) { back.animateTo(if (behind) 1f else 0f, calm(0.35f)) }
             Box(Modifier.fillMaxSize().graphicsLayer {
-                val p = maxOf(back.value, st.pull.value).coerceIn(0f, 1f)
+                val p = maxOf(back.value, st.pull.value, st.today.value).coerceIn(0f, 1f)
                 if (p > 0.01f) { renderEffect = BlurEffect(22.dp.toPx() * p, 22.dp.toPx() * p, TileMode.Decal); scaleX = 1 - 0.03f * p; scaleY = scaleX; alpha = 1 - 0.35f * p }
-            }.then(if (behind || st.searching || st.sheet != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+            }.nestedScroll(remember(st, geo) { TodayPull(st, geo) }).then(if (behind || st.todayOpen || st.searching || st.sheet != null) Modifier.clearAndSetSemantics { } else Modifier)) {
                 HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = st.drag == null && !st.busy, beyondViewportPageCount = 1, key = { i -> st.slots.getOrNull(i) ?: "library" }) { i ->
                     val page = st.slots.getOrNull(i)
                     if (page == null) LibraryPage(st, geo) else PageGrid(st, geo, page)
@@ -93,12 +107,31 @@ import kotlinx.coroutines.withContext
                 Dock(st, geo)
             }
             FolderPanel(st, geo)
+            TodayPanel(st, geo)
             Flying(st, geo)
         }
         EdgeTurn(st, geo)
         MenuPanel(st, geo)
         SearchPanel(st, geo, activity)
         Sheets(st, geo, activity)
+    }
+}
+
+/** Dragging past the first page brings Today View in, and dragging back takes it out again without lifting the finger. */
+private class TodayPull(val st: HomeState, val geo: Geo) : NestedScrollConnection {
+    private val dir = if (geo.rtl) -1 else 1
+    private var pulling = false
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (!pulling || source != NestedScrollSource.UserInput) return Offset.Zero
+        st.moveToday(available.x * dir); return Offset(available.x, 0f)
+    }
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (pulling || source != NestedScrollSource.UserInput || available.x * dir <= 0 || st.pager.currentPage != 0 || st.editing || st.drag != null) return Offset.Zero
+        pulling = true; st.moveToday(available.x * dir); return Offset(available.x, 0f)
+    }
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        if (!pulling) return Velocity.Zero
+        pulling = false; st.settleToday(available.x * dir); return available
     }
 }
 
@@ -133,16 +166,16 @@ fun Modifier.spot(st: HomeState, s: Spot): Modifier = onGloballyPositioned { st.
     val pic by produceState(Icons.cached(key, style), key, style, app) { if (app != null) value = withContext(Dispatchers.Default) { runCatching { Icons.load(app, style) }.getOrNull() } }
     val p = pic
     if (p != null) Image(p, null, modifier.size(size), filterQuality = FilterQuality.High)
-    else Box(modifier.size(size).background(Color(0x33FFFFFF), RoundedCornerShape(size * 0.24f)))
+    else Box(modifier.size(size).background(Color(0x33FFFFFF), Smooth(size * 0.24f)))
 }
 
 /** A tappable app picture with its name. All touches are handled by [HomeState.gestures]; this adds TalkBack and keyboard use. */
-@Composable fun AppTile(st: HomeState, s: Spot, size: Dp, named: Boolean, modifier: Modifier = Modifier, onWallpaper: Boolean = true, picture: @Composable () -> Unit = { AppPicture(s.app!!, size) }, title: String = Home.apps[s.app]?.label ?: "") {
+@Composable fun AppTile(st: HomeState, s: Spot, size: Dp, named: Boolean, modifier: Modifier = Modifier, onWallpaper: Boolean = true, picture: @Composable () -> Unit = { AppPicture(s.app!!, size) }, title: String = Home.apps[s.app]?.label ?: "", count: Int = s.app?.let { Badges.of(it) } ?: 0) {
     DisposableEffect(s) { onDispose { st.spots.remove(s) } }
     val src = remember { MutableInteractionSource() }; val focus by src.collectIsFocusedAsState()
     val k by animateFloatAsState(if (st.pressed == s && LocalMotion.current) 0.9f else 1f, calm(0.2f), label = "tile")
     Column(modifier.semantics(true) {
-        role = Role.Button; contentDescription = title
+        role = Role.Button; contentDescription = title; if (count > 0) stateDescription = if (count == 1) "1 notification" else "$count notifications"
         onClick("Open") { st.tap(s); true }; onLongClick("Options") { st.hold(s); true }
     }.onKeyEvent {
         // The Menu key or Shift+F10 opens the hold menu, as it does on a computer.
@@ -150,7 +183,7 @@ fun Modifier.spot(st: HomeState, s: Spot): Modifier = onGloballyPositioned { st.
         if (it.type == KeyEventType.KeyUp && (it.key == Key.Enter || it.key == Key.Spacebar || it.key == Key.DirectionCenter)) { st.tap(s); true } else false }
         .focusable(interactionSource = src), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.spot(st, s).graphicsLayer { scaleX = k; scaleY = k; if (st.lifted(s)) alpha = 0f; if (st.pressed == s) { colorFilter = ColorFilter.tint(Color(0x33000000), BlendMode.SrcAtop) } }
-            .then(if (focus) Modifier.border(4.dp, Color(0xB3000000), RoundedCornerShape(size * 0.28f)).border(2.5.dp, Color.White, RoundedCornerShape(size * 0.28f)) else Modifier)) { picture() }
+            .then(if (focus) Modifier.border(4.dp, Color(0xB3000000), Smooth(size * 0.28f)).border(2.5.dp, Color.White, Smooth(size * 0.28f)) else Modifier)) { picture(); if (count > 0) Count(count, Modifier.align(Alignment.TopEnd).offset(8.dp, (-8).dp).clearAndSetSemantics { }) }
         if (named) Words(title, Modifier.padding(top = 5.dp).widthIn(max = size * 1.75f).clearAndSetSemantics { }, 12.5.sp, weight = FontWeight.Medium, lines = 1, align = TextAlign.Center, onWallpaper = onWallpaper)
     }
 }
@@ -170,17 +203,18 @@ fun Modifier.spot(st: HomeState, s: Spot): Modifier = onGloballyPositioned { st.
         Box(Modifier.fillMaxSize()) {
             for (id in l.onPage(st.side, page).sortedBy { l.positions(st.side).getValue(it).let { p -> p.y * 10 + p.x } }) key(id) {
                 val item = l.items.getValue(id); val p = l.positions(st.side).getValue(id); val (w, h) = l.span(id, st.side)
-                val r = geo.rect(p, w, h); val s = Spot.OnPage(id)
+                val r = if (item is WidgetItem) geo.widgetRect(p, w, h) else geo.rect(p, w, h); val s = Spot.OnPage(id)
                 val at by animateIntOffsetAsState(IntOffset(r.left.toInt(), r.top.toInt()), if (st.editing && LocalMotion.current) calm(0.4f) else snap(), label = "place")
                 Box(Modifier.offset { at }.size(with(d) { r.width.toDp() }, with(d) { r.height.toDp() }).jiggle(st.editing && !st.lifted(s), id.hashCode()), Alignment.TopCenter) {
                     val top = with(d) { geo.iconTop.toDp() }
                     val name = !Home.settings.largeIcons
-                    if (into == id) Box(Modifier.padding(top = top).requiredSize(icon * 1.22f).offset(y = -icon * 0.11f).glass(icon * 0.3f))
+                    if (into == id && item !is WidgetItem) Box(Modifier.padding(top = top).requiredSize(icon * 1.22f).offset(y = -icon * 0.11f).glass(icon * 0.3f))
                     when (item) {
                         is AppItem -> AppTile(st, s, icon, name, Modifier.padding(top = top), picture = { AppPicture(item.app, icon) }, title = Home.apps[item.app]?.label ?: item.app.substringBefore('/'))
-                        is FolderItem -> AppTile(st, s, icon, name, Modifier.padding(top = top), picture = { FolderPicture(item, icon) }, title = item.name)
-                        is WidgetItem -> {}
+                        is FolderItem -> AppTile(st, s, icon, name, Modifier.padding(top = top), picture = { FolderPicture(item, icon) }, title = item.name, count = item.apps.sumOf { Badges.of(it) })
+                        is WidgetItem -> WidgetTile(st, s, item, with(d) { r.width.toDp() }, with(d) { r.height.toDp() }, into == id)
                     }
+                    if (st.editing && !st.lifted(s) && item is WidgetItem) RemoveBadge("Remove ${Widgets.name(st.front(item))} widget", Modifier.align(AbsoluteAlignment.TopLeft).offset((-20).dp, (-20).dp)) { Home.edit { it.remove(id) } }
                     if (st.editing && !st.lifted(s) && item !is WidgetItem) RemoveBadge("Remove ${if (item is FolderItem) item.name else Home.apps[(item as AppItem).app]?.label ?: ""}",
                         Modifier.align(Alignment.TopCenter).offset(x = -icon / 2, y = top - 24.dp)) { Home.edit { it.remove(id) } }
                 }
@@ -251,6 +285,7 @@ fun Modifier.spot(st: HomeState, s: Spot): Modifier = onGloballyPositioned { st.
         Column(horizontalAlignment = Alignment.Start) {
             GlassButton("Edit") { open = !open }
             if (open) Column(Modifier.padding(top = 8.dp).width(250.dp).glass(24.dp).padding(6.dp)) {
+                MenuRow("Add Widget", Sign.WIDGETS) { open = false; st.addToToday = false; st.sheet = Sheet.WIDGETS }
                 MenuRow("Customize", Sign.BRUSH) { open = false; st.sheet = Sheet.CUSTOMIZE }
                 MenuRow("Edit Pages", Sign.PAGES) { open = false; st.sheet = Sheet.PAGES }
                 MenuRow("Slate Settings", Sign.GEAR) { open = false; st.sheet = Sheet.SETTINGS }
@@ -260,7 +295,7 @@ fun Modifier.spot(st: HomeState, s: Spot): Modifier = onGloballyPositioned { st.
     }
 }
 
-@Composable private fun GlassButton(text: String, onClick: () -> Unit) = Box(Modifier.press(radius = 24.dp, onClick = onClick).heightIn(min = 48.dp).padding(vertical = 5.dp)) {
+@Composable fun GlassButton(text: String, onClick: () -> Unit) = Box(Modifier.press(radius = 24.dp, onClick = onClick).heightIn(min = 48.dp).padding(vertical = 5.dp)) {
     Box(Modifier.height(38.dp).glass(19.dp).padding(horizontal = 20.dp), Alignment.Center) { Words(text, weight = FontWeight.SemiBold) }
 }
 
@@ -276,11 +311,12 @@ fun Modifier.spot(st: HomeState, s: Spot): Modifier = onGloballyPositioned { st.
 @Composable private fun Flying(st: HomeState, geo: Geo) {
     val d = st.drag ?: st.landing?.second ?: return
     val held = st.drag != null; val size = with(LocalDensity.current) { d.start.width.toDp() }
-    val k by animateFloatAsState(if (held) 1.12f else 1f, calm(0.25f), label = "lift")
+    val k by animateFloatAsState(if (!held) 1f else if (d.item is WidgetItem) 1.04f else 1.12f, calm(0.25f), label = "lift")
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(Modifier.fillMaxSize()) { Box(Modifier.offset { (if (held) d.topLeft else st.landingAt.value).let { IntOffset(it.x.toInt(), it.y.toInt()) } }.graphicsLayer { scaleX = k; scaleY = k; alpha = if (held) 0.92f else 1f }) {
             val i = d.item
-            if (i is FolderItem) FolderPicture(i, size) else d.from.app?.let { AppPicture(it, size) }
+            if (i is WidgetItem) WidgetFace(st.front(i), size, with(LocalDensity.current) { d.start.height.toDp() }, still = true)
+            else if (i is FolderItem) FolderPicture(i, size) else d.from.app?.let { AppPicture(it, size) }
         } }
     }
 }

@@ -21,17 +21,35 @@ class HomeActivity : ComponentActivity() {
         setContent { SlateTheme { HomeScreen(this) } }
     }
 
+    /** What to do with the answer of the widget page that was opened last. */
+    var answer: ((Boolean) -> Unit)? = null
+    /** Shows a part of the screen by name; `slatectl go` uses it. */
+    var go: (String) -> Unit = {}
+
+    @Deprecated("Android's widget pages have no newer way to answer")
+    override fun onActivityResult(ask: Int, result: Int, data: Intent?) {
+        super.onActivityResult(ask, result, data)
+        if (ask == ASK) answer.also { answer = null }?.invoke(result == RESULT_OK)
+    }
+
+    override fun onStart() { super.onStart(); Widgets.start(); Live.start(this) }
+
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         if (i.hasCategory(Intent.CATEGORY_HOME)) onHome()
     }
 
-    override fun onStop() { super.onStop(); visible = false }
-    companion object { @Volatile var visible = false; private set }
+    override fun onStop() { super.onStop(); visible = false; Widgets.stop(); Live.stop(this) }
+    override fun onDestroy() { super.onDestroy(); if (now === this) now = null }
+    companion object {
+        const val ASK = 41
+        @Volatile var visible = false; private set
+        var now: HomeActivity? = null; private set
+    }
 
     private var checked = 0L
     override fun onResume() {
-        super.onResume(); visible = true; com.bigbahar.slate.ui.Motion.read(this)
+        super.onResume(); visible = true; now = this; Live.tick(); com.bigbahar.slate.ui.Motion.read(this)
         val now = System.currentTimeMillis()
         if (now - checked > 3600_000L) { checked = now; Thread { Updater.check(install = false) }.start() }
     }

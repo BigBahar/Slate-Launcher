@@ -1,7 +1,7 @@
 # Slate
 
 A home screen for Android tablets that works like the one on an iPad: pages with free placement, a Dock with
-recent apps, folders, wiggling edit mode, hold menus, App Library, pull-down search, and icons in Default, Dark,
+recent apps, folders, wiggling edit mode, hold menus, widgets, Smart Stacks, Today View, App Library, pull-down search, and icons in Default, Dark,
 Clear and Tinted looks. Android 13 or newer.
 
 Slate is not made or approved by Apple, and contains no Apple artwork or fonts. The font is
@@ -14,6 +14,15 @@ Slate is not made or approved by Apple, and contains no Apple artwork or fonts. 
 
 To go back, open Slate Settings and choose **Go back to another home app**.
 
+## Widgets
+
+Hold an empty place, then **Edit**, **Add Widget**. Slate has its own Clock, Calendar, Battery, Weather and Photos widgets
+in four sizes, and lists the widgets of your other apps beside them. Drop a widget on another of the same size to make a
+Smart Stack, and swipe up or down on it. Swipe past the first page for Today View. Hold a widget to change it.
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). You choose the city by name;
+Slate never asks where the tablet is. Photos keeps small copies of the pictures you choose, inside Slate. They are not part of `backup`.
+
 ## Updates
 
 Slate looks for updates when it comes to the front (at most once an hour) and every 6 hours in the background. Slate Settings shows the installed version and any waiting
@@ -21,14 +30,22 @@ update. A background check that runs while the screen is off also installs the u
 permission to install, and may ask you to confirm the first update. Each download must match its published SHA-256
 checksum, and Android refuses an APK signed with another key.
 
+## Backup
+
+`slatectl backup` and `restore` keep the layout (pages, folders, Dock, widgets, Today View) and every setting. They do not keep your own
+wallpaper, the pictures in Photos, or which apps you use most. On another tablet, widgets of other apps have to be connected again with a tap.
+
 ## Permissions
 
 | Permission | Used for |
 |---|---|
 | See installed apps | The home screen and App Library |
-| Internet | Updates only. Web searches open in your browser |
+| Internet | Updates, city search and the weather for the city you choose. Web searches open in your browser |
 | Install apps | Slate's own updates |
+| See the network | Checking for updates only when there is a connection |
 | Contacts | Finding people in search. Asked only when you tap "Search contacts too" |
+| Calendar | The Calendar widget. Asked only when you tap it |
+| Notification access | The numbers on icons. Slate only counts: it does not read or keep what notifications say. Off until you allow it in Slate Settings |
 | Set wallpaper | Showing your wallpaper behind apps as they open |
 | Start with the tablet | Keeping the 6-hour update check after a restart |
 | Uninstall apps | The Uninstall button. Android always asks first |
@@ -50,7 +67,8 @@ slatectl layout get > layout.json
 |---|---|
 | Look around | `status` `apps` `library` `search` `shortcuts` `open` `app-info` `open-setting` `web` |
 | Arrange | `place` `move` `remove` `layout` `folder-add` `folder-rename` `folder-order` `folder-out` `dock-add` `dock-remove` `page-move` `page-hide` |
-| Set up | `settings` `wallpaper` `home-app` `uninstall` `check-update` `backup` `restore` |
+| Widgets | `widgets` `widget-add` `widget-size` `widget-setup` `widget-stack` `widget-unstack` `stack-order` `today-move` `weather` `photos` `calendar` `badges` |
+| Set up | `go` `allow` `settings` `wallpaper` `home-app` `uninstall` `check-update` `backup` `restore` |
 | Develop | `build` `install` `release` |
 
 Every command has `--help` with an example, and takes `--json` and `-s SERIAL`. Errors go to stderr with a non-zero

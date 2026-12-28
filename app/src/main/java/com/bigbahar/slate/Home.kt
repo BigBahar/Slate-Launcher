@@ -60,6 +60,7 @@ object Home {
         apps = loadApps(); language = a.resources.configuration.locales.toLanguageTags()
         val saved = file.load()
         if (saved != null) { layout = saved; prune() } else edit { firstLayout() }
+        Widgets.clean(); Photos.load()
         launcher.registerCallback(object : LauncherApps.Callback() {
             override fun onPackageRemoved(p: String, u: UserHandle) = refresh(p)
             override fun onPackageAdded(p: String, u: UserHandle) {
@@ -82,7 +83,7 @@ object Home {
         val next = change(layout)
         if (next == layout) return
         next.problem()?.let { throw IllegalStateException(it) }
-        layout = next
+        layout = next; Widgets.forget(next)
         disk.execute { runCatching { file.save(next) }.onFailure { Log.e("Slate", "layout not saved", it) } }
     }
 
@@ -134,6 +135,8 @@ object Home {
         val placed = layout.dock + layout.items.values.flatMap { when (it) { is AppItem -> listOf(it.app); is FolderItem -> it.apps; else -> emptyList() } }
         val gone = placed.distinct().filter { it !in apps && !installed(it.substringBefore('/'), it.substringAfter('#', "").toLongOrNull()) }
         if (gone.isNotEmpty()) edit { gone.fold(it) { l, k -> l.removeApp(k) } }
+        val lost = layout.widgets.flatMap { i -> i.widgets.filter { w -> Widgets.isAndroid(w.kind) && !installed(Widgets.packageOf(w.kind), Widgets.profileOf(w.kind)) }.map { i.id to it.id } }
+        if (lost.isNotEmpty()) edit { lost.fold(it) { l, (i, w) -> l.unstack(i, w) } }
     }
 
     private fun installed(pkg: String, profile: Long?): Boolean = runCatching {
@@ -158,7 +161,9 @@ object Home {
             cat(android.content.Intent.CATEGORY_APP_CALENDAR), cat(android.content.Intent.CATEGORY_APP_FILES),
             of(android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)), of(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)),
         ).distinct().take(6)
-        val start = dock.fold(Layout()) { l, k -> l.toDock(k) }
+        val widgets = Layout().addWidget(Size.S, Own.CLOCK.kind).addWidget(Size.S, Own.CALENDAR.kind).addWidget(Size.S, Own.BATTERY.kind)
+            .addToday(Size.S, Own.CLOCK.kind).addToday(Size.S, Own.BATTERY.kind).addToday(Size.M, Own.WEATHER.kind).addToday(Size.L, Own.CALENDAR.kind)
+        val start = dock.fold(widgets) { l, k -> l.toDock(k) }
         return apps.values.sortedBy { it.label.lowercase() }.filter { it.key !in dock }.fold(start) { l, a -> l.addApp(a.key) }
     }
 
