@@ -74,20 +74,20 @@ class SystemLayer : AccessibilityService() {
         val dock = dockAllowed; val center = centerAllowed
         if (pane?.let { if (it.pull == null) !dock else !center } == true) close()
         if (dock && strip == null) strip = strip().takeIf { add(it, params(dp(360), dp(14), LayoutParams.FLAG_NOT_FOCUSABLE).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = androidsOwn() }) }
-        else if (!dock) { strip?.let { windows.removeView(it) }; strip = null }
+        else if (!dock) { strip = gone(strip) }
         if (center && corner == null) corner = corner().takeIf { add(it, params(dp(150), maxOf(dp(24), statusBar()), LayoutParams.FLAG_NOT_FOCUSABLE).apply { gravity = Gravity.TOP or Gravity.RIGHT; title = "Slate corner" }) }
-        else if (!center) { corner?.let { windows.removeView(it) }; corner = null }
+        else if (!center) { corner = gone(corner) }
         // Android's status bar is hidden on the home screen, and would need a second swipe to open the notifications.
         val top = center && Home.settings.statusBar && HomeActivity.visible
         if (top && shade == null) shade = shade().takeIf { add(it, params(windows.currentWindowMetrics.bounds.width() - dp(150), maxOf(dp(24), statusBar()), LayoutParams.FLAG_NOT_FOCUSABLE).apply { gravity = Gravity.TOP or Gravity.LEFT; title = "Slate top" }) }
-        else if (!top) { shade?.let { windows.removeView(it) }; shade = null }
+        else if (!top) { shade = gone(shade) }
     }
 
     fun showDock(): Boolean {
         sync() // the home app can have changed since the strip was put there
         if (!dockAllowed) return false
         if (pane?.pull != null) close()
-        if (pane == null) pane = Pane(this, null) { DockOverApps(::close) }.takeIf { add(it.view, full()) }
+        if (pane == null) pane = Pane(this, null) { DockOverApps(::close) }.takeIf { p -> add(p.view, full()).also { if (!it) p.end() } }
         return pane != null
     }
 
@@ -99,18 +99,26 @@ class SystemLayer : AccessibilityService() {
         if (pane == null) {
             val soft = windows.isCrossWindowBlurEnabled && !Home.settings.solidGlass; val pull = Pull(!follow).apply { if (follow) finger = 0f }; val p = full()
             if (soft) p.flags = p.flags or LayoutParams.FLAG_BLUR_BEHIND
-            pane = Pane(this, pull) { ControlCenter(pull, soft, { k -> if (soft) pane?.let { p.blurBehindRadius = (dp(34) * k).toInt(); runCatching { windows.updateViewLayout(it.view, p) } } }, ::close) }.takeIf { add(it.view, p) }
+            pane = Pane(this, pull) { ControlCenter(pull, soft, { k -> if (soft) pane?.let { p.blurBehindRadius = (dp(34) * k).toInt(); runCatching { windows.updateViewLayout(it.view, p) } } }, ::close) }.takeIf { n -> add(n.view, p).also { if (!it) n.end() } }
         } else if (!follow) pane?.pull?.let { it.finger = null; it.open = true }
         return pane != null
     }
-    fun close() { val p = pane ?: return; pane = null; windows.removeViewImmediate(p.view); p.end() }
+    fun close() { val p = pane ?: return; pane = null; runCatching { windows.removeViewImmediate(p.view) }; p.end() }
     val dockOpen get() = pane?.let { it.pull == null } == true
     val centerOpen get() = pane?.pull?.open == true
 
     private fun add(v: View, p: LayoutParams) = try { p.token = token; windows.addView(v, p); token = p.token; true } catch (e: WindowManager.BadTokenException) { token = null; false }
     private fun full() = params(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.FLAG_LAYOUT_NO_LIMITS)
     private fun statusBar() = windows.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
-    private fun dropStrips() { for (v in listOfNotNull(strip, corner, shade)) windows.removeView(v); strip = null; corner = null; shade = null }
+    private fun dropStrips() { strip = gone(strip); corner = gone(corner); shade = gone(shade) }
+    /** Android may have taken the window away already. */
+    private fun gone(v: View?): View? { if (v != null) runCatching { windows.removeView(v) }; return null }
+    /** Nothing tells Slate that another app became the home app, so the first touch finds out and later ones reach what is below. */
+    private fun stillAllowed(v: View, e: MotionEvent, ok: () -> Boolean): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { mine = ok(); if (!mine) v.post { sync() } }
+        return mine
+    }
+    private var mine = true
     /** The height at the bottom edge where swipes belong to Android. */
     private fun androidsOwn() = windows.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.mandatorySystemGestures()).bottom
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -122,8 +130,8 @@ class SystemLayer : AccessibilityService() {
     @SuppressLint("ClickableViewAccessibility") // TalkBack reaches the Dock through the home screen
     private fun strip() = View(this).apply {
         var from = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        setOnTouchListener { _, e ->
-            when (e.actionMasked) { MotionEvent.ACTION_DOWN -> from = e.rawY; else -> if (from - e.rawY > dp(if (e.actionMasked == MotionEvent.ACTION_CANCEL) 8 else 20)) { from = -1e6f; showDock() } }
+        setOnTouchListener { v, e ->
+            if (stillAllowed(v, e) { dockAllowed }) when (e.actionMasked) { MotionEvent.ACTION_DOWN -> from = e.rawY; else -> if (from - e.rawY > dp(if (e.actionMasked == MotionEvent.ACTION_CANCEL) 8 else 20)) { from = -1e6f; showDock() } }
             true
         }
     }
@@ -131,8 +139,8 @@ class SystemLayer : AccessibilityService() {
     @SuppressLint("ClickableViewAccessibility")
     private fun shade() = View(this).apply {
         var from = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        setOnTouchListener { _, e ->
-            when (e.actionMasked) { MotionEvent.ACTION_DOWN -> from = e.rawY; else -> if (e.rawY - from > dp(8)) { from = 1e6f; performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) } }
+        setOnTouchListener { v, e ->
+            if (stillAllowed(v, e) { centerAllowed }) when (e.actionMasked) { MotionEvent.ACTION_DOWN -> from = e.rawY; else -> if (e.rawY - from > dp(8)) { from = 1e6f; performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) } }
             true
         }
     }
@@ -140,9 +148,9 @@ class SystemLayer : AccessibilityService() {
     @SuppressLint("ClickableViewAccessibility")
     private fun corner() = View(this).apply {
         var from = 0f; var on = false; var speed = VelocityTracker.obtain(); val reach = dp(260).toFloat(); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        setOnTouchListener { _, e ->
+        setOnTouchListener { v, e ->
             speed.addMovement(e)
-            when (e.actionMasked) {
+            if (stillAllowed(v, e) { centerAllowed }) when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { from = e.rawY; on = false; speed.clear(); speed.addMovement(e) }
                 MotionEvent.ACTION_MOVE -> { if (!on && e.rawY - from > dp(8)) { on = !centerOpen && showCenter(true) }; if (on) pane?.pull?.finger = ((e.rawY - from) / reach).coerceAtLeast(0f) }
                 // Android's own gestures take a fast swipe away from every window. It was on its way down, so it still counts.
@@ -150,8 +158,8 @@ class SystemLayer : AccessibilityService() {
                 MotionEvent.ACTION_UP -> if (on) {
                     speed.computeCurrentVelocity(1000)
                     // When the tablet stutters too few touches arrive to measure the speed, so the whole swipe tells it.
-                    val v = speed.yVelocity.takeIf { it != 0f } ?: ((e.rawY - from) * 1000 / (e.eventTime - e.downTime).coerceAtLeast(1))
-                    pane?.pull?.let { it.finger = ((e.rawY - from) / reach).coerceAtLeast(0f); it.letGo(v / reach) }; on = false
+                    val fast = speed.yVelocity.takeIf { it != 0f } ?: ((e.rawY - from) * 1000 / (e.eventTime - e.downTime).coerceAtLeast(1))
+                    pane?.pull?.let { it.finger = ((e.rawY - from) / reach).coerceAtLeast(0f); it.letGo(fast / reach) }; on = false
                 } else if (e.rawY - from > dp(40)) showCenter() // a stutter can swallow every touch between the first and the last
             }
             true

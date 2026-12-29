@@ -19,7 +19,7 @@ data class Settings(
     val appDock: Boolean = true,
     /** Control Center opens from the top right corner, with the same permission. */
     val controlCenter: Boolean = true,
-    val controls: List<Tile> = Controls.first,
+    @Serializable(ControlsText::class) val controls: List<Tile> = Controls.first,
     /** Slate's own time, date, Wi-Fi and battery on the home screen, in place of Android's status bar. Needs Control Center. */
     val statusBar: Boolean = true,
     /** Lets Slate use root for what Android keeps from apps, such as switching Wi-Fi. */

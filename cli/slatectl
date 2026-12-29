@@ -216,7 +216,7 @@ def photos(a):
         for p in a.pictures:
             if not os.path.isfile(p):
                 die(f"no file {p}")
-        adb(a, "shell", "rm", "-rf", folder); adb(a, "shell", "mkdir", "-p", folder)
+        adb(a, "shell", "rm", "-rf", folder); call(a, "photos", prepare=True)
         for i, p in enumerate(a.pictures):
             adb(a, "push", p, f"{folder}/{i:03}")
     r = call(a, "photos", add=a.what == "add", clear=a.what == "clear")
@@ -368,7 +368,7 @@ def main():
     add("calendar", calendar, "What the Calendar widget reads: the next 7 days", "calendar --json")
     add("badges", badges, "Waiting notifications for each app", "badges --json")
     add("allow", allow, "Give Slate a permission without touching the tablet, or --remove it", "allow calendar", arg("what", choices=["calendar", "contacts", "badges", "widgets", "updates", "layer", "brightness", "quiet"]), arg("--remove", action="store_true"))
-    add("control-center", control_center, "Open or close Control Center (needs: allow layer)", "control-center show", arg("do", nargs="?", default="status", choices=["status", "show", "hide"]))
+    add("control-center", control_center, "Open or close Control Center, or open the power menu from it (needs: allow layer)", "control-center show", arg("do", nargs="?", default="status", choices=["status", "show", "hide", "power"]))
     add("controls", controls, "Every control and its state; * marks those shown. --set arranges them, with sizes", "controls --set wifi:2x1,media:2x2,volume,dark", arg("--set", metavar="LIST", help="comma separated, or: default"))
     add("control", control, "Use one control: on, off, toggle, a number for sliders, play, pause, next, previous, or more for its settings page", "control volume 40", arg("name"), arg("value", nargs="?", default="toggle"))
     add("app-dock", app_dock, "The Dock on top of the app that is open (needs: allow layer)", "app-dock show", arg("do", nargs="?", default="status", choices=["status", "show", "hide"]))
@@ -390,7 +390,7 @@ def main():
     add("open-setting", lambda a: do(a, "open-setting", f"opened {a.name}", name=a.name), "Open an Android setting that search can find", 'open-setting Wi-Fi', arg("name"))
     add("web", lambda a: do(a, "web", "opened", query=a.query), "Search the web on the tablet", 'web "weather today"', arg("query"))
     add("home-app", home_app, "Make Slate the home app; --choose shows the tablet's list, to go back to another one", "home-app", arg("--choose", action="store_true"))
-    add("settings", settings, "Read or change settings: look, tone, tintHue, tintSaturation, largeIcons, dockRecents, dockLibrary, solidGlass, newAppsHome, badges, fahrenheit, autoUpdate", "settings set look tinted", arg("what", choices=["get", "set"]), arg("name", nargs="?"), arg("value", nargs="?"))
+    add("settings", settings, "Read or change settings: look, tone, tintHue, tintSaturation, largeIcons, dockRecents, dockLibrary, appDock, controlCenter, controls, statusBar, root, solidGlass, newAppsHome, badges, fahrenheit, autoUpdate", "settings set look tinted", arg("what", choices=["get", "set"]), arg("name", nargs="?"), arg("value", nargs="?"))
     add("wallpaper", wallpaper, "Set the wallpaper from a picture (- reads stdin), or: reset", "wallpaper beach.jpg", arg("picture"))
     add("check-update", update, "Look for an update", "check-update --install", arg("--install", action="store_true", help="install it too"), arg("--url", help="another update address; empty goes back to the normal one"))
     add("backup", backup, "Save layout and settings to a file", "backup slate.json", arg("file", nargs="?", default="-"))

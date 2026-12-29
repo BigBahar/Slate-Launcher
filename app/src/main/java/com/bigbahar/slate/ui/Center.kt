@@ -1,6 +1,7 @@
 package com.bigbahar.slate.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.*
@@ -66,7 +67,7 @@ private val signs = mapOf(Knob.WIFI to Sign.WIFI, Knob.BLUETOOTH to Sign.BLUETOO
     val leave = { pull.speed = 0f; pull.finger = null; pull.open = false }
     LaunchedEffect(note) { if (note != null) { delay(3500); note = null } }
     fun act(f: () -> Quick.Outcome) { scope.launch(Dispatchers.IO) { val r = runCatching(f); withContext(Dispatchers.Main) { r.onSuccess { if (it.page != null) { leave(); if (it.page.isNotEmpty()) android.widget.Toast.makeText(Home.app, it.page, android.widget.Toast.LENGTH_LONG).show() } }.onFailure { note = it.message } } } }
-    val more: (Knob) -> Unit = { k -> scope.launch(Dispatchers.IO) { if (Quick.more(k)) withContext(Dispatchers.Main) { leave() } } }
+    val more: (Knob) -> Unit = { k -> scope.launch(Dispatchers.IO) { val page = Quick.more(k); withContext(Dispatchers.Main) { if (page) leave() else note = if (k == Knob.MEDIA) "Nothing is playing" else "${k.title} has no settings page" } } }
 
     BoxWithConstraints(Modifier.fillMaxSize().drawBackdrop(if (Home.settings.solidGlass) 0.94f else if (soft) 0.42f else 0.8f) { at.value }
         .focusRequester(focus).focusable().onPreviewKeyEvent { if (it.key == Key.Back || it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) { if (editing) editing = false else leave() }; true } else false }
@@ -88,7 +89,7 @@ private val signs = mapOf(Knob.WIFI to Sign.WIFI, Knob.BLUETOOTH to Sign.BLUETOO
                 }
                 if (note != null) Words(note!!, Modifier.fillMaxWidth().background(LocalInk.current.solid, Smooth(16.dp)).padding(14.dp).semantics { liveRegion = LiveRegionMode.Polite }, 14.sp)
                 if (tiles.isEmpty()) Words("No controls. Press + to add some.", Modifier.padding(vertical = 20.dp), color = LocalInk.current.soft)
-                Grid(tiles, editing, { k -> act { Quick.press(k) } }, more, { k, v -> if (!Quick.level(k, v)) { leave(); Home.app.startActivity(Quick.writePage()) } }) { editing = true }
+                Grid(tiles, editing, { k -> act { Quick.press(k) } }, more, { k, v -> if (pull.open && !Quick.level(k, v)) { leave(); Home.app.startActivity(Quick.writePage()) } }) { editing = true }
                 if (editing) Missing(tiles)
             }
         } }
@@ -146,8 +147,9 @@ private val plate = Color(0x38FFFFFF)
     if (k == Knob.MEDIA) return Music(more)
     val haptic = LocalHapticFeedback.current; val src = remember { MutableInteractionSource() }; val down by src.collectIsPressedAsState(); val focus by src.collectIsFocusedAsState()
     val two = k in setOf(Knob.WIFI, Knob.BLUETOOTH, Knob.AIRPLANE, Knob.ROTATION, Knob.QUIET, Knob.DARK, Knob.TORCH)
+    val small = animateFloatAsState(if (down && !still) 0.93f else 1f, if (down) calm(0.12f) else lively(0.3f))
     val back = if (on) ink.accent else plate; val fore = if (on) ink.onAccent else ink.main
-    Row(Modifier.fillMaxSize().graphicsLayer { val s = if (down && !still) 0.95f else 1f; scaleX = s; scaleY = s }.background(back, shape).then(if (focus) Modifier.border(2.5.dp, Color.White, shape) else Modifier).clip(shape)
+    Row(Modifier.fillMaxSize().graphicsLayer { scaleX = small.value; scaleY = small.value }.background(back, shape).then(if (focus) Modifier.border(2.5.dp, Color.White, shape) else Modifier).clip(shape)
         .then(if (still) Modifier.clearAndSetSemantics { } else Modifier.combinedClickable(src, null, role = if (two) Role.Switch else Role.Button, onLongClickLabel = "More", onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); more() }) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); press() }
             .semantics { contentDescription = k.title; if (two) toggleableState = androidx.compose.ui.state.ToggleableState(on) })
         .padding(horizontal = if (t.w > 1) 20.dp else 0.dp), if (t.w > 1) Arrangement.spacedBy(12.dp) else Arrangement.Center, Alignment.CenterVertically) {
@@ -165,11 +167,12 @@ private val plate = Color(0x38FFFFFF)
         .focusable(interactionSource = src).pointerInput(k) {
             awaitEachGesture {
                 val d = awaitFirstDown(); d.consume(); val from = v; var moved = false
+                fun follow(at: Offset) { val to = (from + (d.position.y - at.y) / size.height).coerceIn(0f, 1f); if (to != hand) { hand = to; set(to) } }
                 val still = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    while (true) { val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break; c.consume(); if (!c.pressed) break; if ((c.position - d.position).getDistance() > viewConfiguration.touchSlop / 2) { moved = true; break } }
+                    while (true) { val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break; c.consume(); if ((c.position - d.position).getDistance() > viewConfiguration.touchSlop / 2) { moved = c.pressed; follow(c.position); break }; if (!c.pressed) break }
                 }
                 if (still == null) { hold(); return@awaitEachGesture }
-                try { while (moved) { val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break; c.consume(); if (!c.pressed) break; val to = (from + (d.position.y - c.position.y) / size.height).coerceIn(0f, 1f); if (to != hand) { hand = to; set(to) } } } finally { hand = null }
+                try { while (moved) { val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break; c.consume(); follow(c.position); if (!c.pressed) break } } finally { hand = null }
             }
         }.clip(shape).background(plate).then(if (focus) Modifier.border(2.5.dp, Color.White, shape) else Modifier), Alignment.BottomCenter) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(shown.coerceIn(0f, 1f)).background(Color(0xF2F4F7F8)))

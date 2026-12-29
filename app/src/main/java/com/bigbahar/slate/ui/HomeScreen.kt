@@ -361,7 +361,7 @@ fun Modifier.spot(st: HomeState, s: Spot): Modifier = onGloballyPositioned { st.
     }
 }
 
-@Composable private fun LibraryPicture(size: Dp) {
+@Composable internal fun LibraryPicture(size: Dp) {
     val apps = remember(Home.apps, Home.usage) { Home.apps.values.sortedByDescending { Home.usage.opens[it.key] ?: 0 }.take(4).map { it.key } }
     val gap = size * 0.09f; val small = (size - gap * 3) / 2
     Box(Modifier.size(size).glass(size * 0.24f, LocalInk.current.fill).padding(gap)) { for ((i, a) in apps.withIndex()) AppPicture(a, small, Modifier.offset((small + gap) * (i % 2), (small + gap) * (i / 2))) }

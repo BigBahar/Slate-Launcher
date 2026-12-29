@@ -23,6 +23,16 @@ Smart Stack, and swipe up or down on it. Swipe past the first page for Today Vie
 Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). You choose the city by name;
 Slate never asks where the tablet is. Photos keeps small copies of the pictures you choose, inside Slate. They are not part of `backup`.
 
+## Dock and Control Center inside other apps
+
+Open Slate Settings and choose **Allow** beside *Control Center, and the Dock inside other apps*. Then:
+
+- Swipe up a little from just above the bottom edge for the Dock.
+- Swipe down from the top right corner for Control Center. Hold a control for its settings page. **+** lets you add, remove, resize and move controls.
+- On the home screen Slate shows the time, date, Wi-Fi and battery itself. Swipe down from them for your notifications.
+
+They never show on the lock screen, or while another app is the home app. **Edit**, **Close Gaps** on the home screen moves apps up into empty places.
+
 ## Updates
 
 Slate looks for updates when it comes to the front (at most once an hour) and every 6 hours in the background. Slate Settings shows the installed version and any waiting
@@ -45,7 +55,7 @@ wallpaper, the pictures in Photos, or which apps you use most. On another tablet
 | See the network | Checking for updates only when there is a connection |
 | Contacts | Finding people in search. Asked only when you tap "Search contacts too" |
 | Calendar | The Calendar widget. Asked only when you tap it |
-| Notification access | The numbers on icons. Slate only counts: it does not read or keep what notifications say. Off until you allow it in Slate Settings |
+| Notification access | The numbers on icons, and the title, artist and cover of the music that is playing in Control Center. Slate counts notifications but does not read or keep what they say. Off until you allow it in Slate Settings |
 | Accessibility | The Dock on top of other apps, Control Center, and its buttons for a screenshot, the lock screen and the power menu. Slate never reads what is on the screen. Off until you turn it on |
 | Change system settings | Brightness and rotation lock in Control Center. Asked only when you use them |
 | Do not disturb access | That button in Control Center. Asked only when you use it |

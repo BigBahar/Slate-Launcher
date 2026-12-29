@@ -100,7 +100,7 @@ private fun sizeName(s: Size) = when (s) { Size.S -> "Small"; Size.M -> "Medium"
     LaunchedEffect(item == null) { if (item == null && st.sheet == Sheet.WIDGET) st.sheet = null }
     if (id == null || item == null) return
     val today = Home.layout.today.any { it.id == id }
-    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.scrolls(), Arrangement.spacedBy(14.dp)) {
         Choice(Size.entries.filter { !today || it != Size.XL }.map { it to sizeName(it) }, item.size, Modifier.fillMaxWidth()) { v -> Home.edit { it.resize(id, v, st.side) } }
         if (item.widgets.size > 1) Panel {
             Words("In this stack", Modifier.padding(18.dp, 14.dp, 18.dp, 4.dp), weight = FontWeight.SemiBold)

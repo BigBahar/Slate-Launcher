@@ -78,7 +78,7 @@ class Ctl : BroadcastReceiver() {
             "wallpaper-file" -> File(c.getExternalFilesDir(null), "wallpaper.in").let { f -> try { f.inputStream().use { Wallpaper.set(it) } } finally { f.delete() } }
             "wallpaper-reset" -> Wallpaper.reset()
             "settings-get" -> main { r.put("settings", JSONObject(Home.settingsJson())) }
-            "settings-set" -> main { Home.change { it.set(s("name"), s("value")) }; r.put("settings", JSONObject(Home.settingsJson())) }
+            "settings-set" -> { if (s("name") == "root" && s("value") == "true") check(Root.run(":")) { "No root. Allow Slate in the KernelSU, Magisk or APatch app, then try again" }; main { Home.change { it.set(s("name"), s("value")) }; r.put("settings", JSONObject(Home.settingsJson())) } }
             "library" -> main { r.put("groups", JSONArray(Library.groups(Home.metas(), Home.usage.opens).map { JSONObject().put("name", it.name).put("apps", JSONArray(it.apps)) }))
                 r.put("alphabet", JSONArray(Library.alphabet(Home.metas()).map { (c, l) -> JSONObject().put("letter", "$c").put("apps", JSONArray(l.map { it.key })) })) }
             "search" -> {
@@ -132,8 +132,10 @@ class Ctl : BroadcastReceiver() {
             }
             "photos" -> {
                 val dir = File(c.getExternalFilesDir(null), "photos.in")
+                // Made by Slate: a folder that adb makes there can be closed to the app.
+                if (a.optBoolean("prepare")) check(dir.isDirectory || dir.mkdirs()) { "Slate could not make a folder for the pictures" }
                 if (a.optBoolean("clear")) Photos.clear()
-                if (a.optBoolean("add")) try { val f = dir.listFiles().orEmpty().sortedBy { it.name }; val n = Photos.add(f.map { android.graphics.ImageDecoder.createSource(it) }); check(n == f.size) { "$n of ${f.size} pictures were added (at most ${Photos.MAX}, and they must be pictures)" } } finally { dir.deleteRecursively() }
+                if (a.optBoolean("add")) try { val f = dir.listFiles().orEmpty().sortedBy { it.name }; check(f.isNotEmpty()) { "No pictures arrived" }; val n = Photos.add(f.map { android.graphics.ImageDecoder.createSource(it) }); check(n == f.size) { "$n of ${f.size} pictures were added (at most ${Photos.MAX}, and they must be pictures)" } } finally { dir.deleteRecursively() }
                 main { r.put("photos", JSONArray(Photos.files.map { it.name })) }
             }
             "calendar" -> { check(Live.calendarAllowed) { "Slate may not read the calendar. Run: slatectl allow calendar" }
@@ -143,6 +145,7 @@ class Ctl : BroadcastReceiver() {
                 when (s("do")) {
                     "show" -> { checkNotNull(l) { "Slate may not draw over other apps yet. Run: slatectl allow layer" }; check(l.showCenter()) { "Control Center shows only while the tablet is unlocked, Slate is the home app and the setting controlCenter is on" } }
                     "hide" -> l?.close()
+                    "power" -> { checkNotNull(l) { "Slate may not do that yet. Run: slatectl allow layer" }; l.close(); check(l.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)) { "Android did not open it" } }
                 }
                 r.put("allowed", l != null).put("on", Home.settings.controlCenter).put("open", l?.centerOpen == true)
             }
@@ -155,7 +158,7 @@ class Ctl : BroadcastReceiver() {
             }
             "control" -> {
                 val k = Controls.knob(s("name")); val v = a.optString("value", "toggle").lowercase(); check(Quick.available(k)) { "This tablet has no ${k.title.lowercase()}" }
-                val keys = mapOf("play" to android.view.KeyEvent.KEYCODE_MEDIA_PLAY, "pause" to android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, "next" to android.view.KeyEvent.KEYCODE_MEDIA_NEXT, "previous" to android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                val keys = mapOf("play" to android.view.KeyEvent.KEYCODE_MEDIA_PLAY, "pause" to android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, "next" to android.view.KeyEvent.KEYCODE_MEDIA_NEXT, "previous" to android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, "on" to android.view.KeyEvent.KEYCODE_MEDIA_PLAY, "off" to android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
                 var page: String? = null
                 when {
                     v == "more" -> check(Quick.more(k)) { "${k.title} has no page of its own" }

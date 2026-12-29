@@ -133,6 +133,8 @@ def part_touch():
     check("the next app takes its place", l["land"]["i4"] != before["land"]["i4"] and before["land"]["i3"] in l["land"].values(), l["land"])
     home(); home(); u = ui()
     e = names[keys[3]]; drag(pic(u, e), (W - 12 if cw > 0 else 12, p[1] + ch * 2), rest=1.6); l = layout(); check("hold at the side turns the page", l["land"]["i4"]["page"] == 1, l["land"]["i4"])
+    ctl("folder-add", keys[1], keys[0], "--name", "Pair"); home(); home(); tap(ui()["Pair"]); hold(pic(ui(), b)); tap(ui()["Remove from Folder"]); l = layout()
+    check("Remove from Folder puts the app on the page", item(l, keys[0]) in l["land"] and item(l, keys[1]) in l["land"], l["items"])
 
 
 def part_find():
@@ -268,7 +270,7 @@ def part_over():
         return r["open"]
     app = next(x["app"] for x in ctl("apps")["apps"] if x["label"] == "Settings")
     l = json.loads(EMPTY); l["dock"] = [app]; ctl("layout", "set", data=json.dumps(l))
-    for k, v in (("welcomed", "true"), ("appDock", "true"), ("dockRecents", "false")): ctl("settings", "set", k, v)
+    for k, v in (("welcomed", "true"), ("appDock", "true"), ("dockRecents", "false"), ("dockLibrary", "false")): ctl("settings", "set", k, v)
     ctl("allow", "layer"); time.sleep(2)
     m = re.search(r"type=mandatorySystemGestures frame=\[0,(\d+)\]\[\d+,%d\]" % H, adb("shell", "dumpsys", "window", "displays")); bar = H - int(m[1]); dp = int(re.findall(r"density: (\d+)", adb("shell", "wm", "density"))[-1]) / 160
     try:
@@ -277,6 +279,7 @@ def part_over():
         tap((W // 2, H // 4)); time.sleep(0.4); check("a tap beside it closes it and the app stays", not shown() and "deskclock" in top(), top())
         pull(); was = shown(); adb("shell", "input", "keyevent", "BACK"); time.sleep(0.8); check("Back closes only the Dock", was and not shown() and "deskclock" in top(), top())
         pull(); was = shown(); tap((W // 2, int(H - 72 * dp))); time.sleep(1.5); check("an app in it opens", was and "settings" in top() and not shown(), top())
+        ctl("settings", "set", "dockLibrary", "true"); ctl("open", "Clock"); time.sleep(1.5); pull(); was = shown(); shot("over-library"); tap((W // 2 + int(50 * dp), int(H - 72 * dp))); time.sleep(1.5); check("its App Library button opens Slate", was and "slate" in top() and not shown(), top()); shot("library-from-app")
         ctl("open", "Clock"); time.sleep(1.5); pull(); was = shown(); screen_off(); check("turning the screen off closes it", was and not shown())
         adb("shell", "input", "keyevent", "WAKEUP"); time.sleep(1); locked = "isKeyguardShowing=true" in adb("shell", "dumpsys window | grep isKeyguardShowing")
         if locked: pull(); check("not on the lock screen", not shown())
@@ -286,7 +289,7 @@ def part_over():
         adb("shell", "input", "swipe", str(H // 2), str(W - bar - 5), str(H // 2), str(W - bar - 200), "250"); time.sleep(0.9); check("it works after turning the tablet", shown()); adb("shell", "input", "keyevent", "BACK"); adb("shell", "settings put system user_rotation 0"); time.sleep(2.5)
         have = adb("shell", "pm", "list", "packages"); other = next((x for x in ("com.bigbahar.kiosklauncher", "com.google.android.apps.nexuslauncher", "com.android.launcher3") if x in have), None)
         if other:
-            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", other); time.sleep(1); pull(); check("not when another home app is in charge", not shown())
+            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", other); time.sleep(1); pull(); check("not when another home app is in charge", not shown()); check("and its edges are free again", "Slate corner" not in adb("shell", "dumpsys window windows"))
             adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", "com.bigbahar.slate"); time.sleep(1)
         else: print("skip another home app: none installed")
     finally:
@@ -341,7 +344,7 @@ def part_center():
         swipe((int(H - 60 * dp), 3), (int(H - 60 * dp), int(420 * dp))); check("it works after turning the tablet", shown()); shot("center-port"); adb("shell", "input", "keyevent", "BACK"); adb("shell", "settings put system user_rotation 0"); time.sleep(2)
         have = adb("shell", "pm", "list", "packages"); other = next((x for x in ("com.bigbahar.kiosklauncher", "com.google.android.apps.nexuslauncher", "com.android.launcher3") if x in have), None)
         if other:
-            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", other); time.sleep(1); pull(); check("not when another home app is in charge", not shown())
+            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", other); time.sleep(1); pull(); check("not when another home app is in charge", not shown()); check("and its edges are free again", "Slate corner" not in adb("shell", "dumpsys window windows"))
             adb("shell", "cmd", "statusbar", "collapse"); adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", "com.bigbahar.slate"); time.sleep(1)
         else: print("skip another home app: none installed")
     finally:

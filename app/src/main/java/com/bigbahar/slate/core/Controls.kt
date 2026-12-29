@@ -1,6 +1,12 @@
 package com.bigbahar.slate.core
 
-import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Everything Control Center can hold, with the sizes each may have, in cells. */
 enum class Knob(val title: String, vararg val sizes: Pair<Int, Int>) {
@@ -12,7 +18,7 @@ enum class Knob(val title: String, vararg val sizes: Pair<Int, Int>) {
     val slider get() = this == BRIGHTNESS || this == VOLUME
 }
 
-@Serializable data class Tile(val knob: Knob, val w: Int, val h: Int) { constructor(k: Knob) : this(k, k.sizes[0].first, k.sizes[0].second) }
+data class Tile(val knob: Knob, val w: Int, val h: Int) { constructor(k: Knob) : this(k, k.sizes[0].first, k.sizes[0].second) }
 
 object Controls {
     const val COLUMNS = 4
@@ -48,5 +54,14 @@ object Controls {
         require(l.map { it.knob }.toSet().size == l.size) { "A control can be there only once" }
         return l
     }
+    /** Reads a saved arrangement. A part this version does not know is left out, so it cannot cost the other settings. */
+    fun saved(text: String) = text.split(',').mapNotNull { runCatching { parse(it).firstOrNull() }.getOrNull() }.distinctBy { it.knob }
     fun text(l: List<Tile>) = l.joinToString(",") { "${it.knob.name.lowercase()}:${it.w}x${it.h}" }
+}
+
+/** Saves the controls as the text the command line uses. */
+object ControlsText : KSerializer<List<Tile>> {
+    override val descriptor = PrimitiveSerialDescriptor("Controls", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: List<Tile>) = encoder.encodeString(Controls.text(value))
+    override fun deserialize(decoder: Decoder) = ((decoder as JsonDecoder).decodeJsonElement() as? JsonPrimitive)?.let { Controls.saved(it.content) } ?: Controls.first
 }

@@ -12,6 +12,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
@@ -25,9 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as GSize
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
@@ -137,7 +140,7 @@ private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Bo
                                 MenuRow(if ((widget?.widgets?.size ?: 0) > 1) "Remove Stack" else "Remove Widget", Sign.MINUS) { done { Home.edit { it.remove(s.id) } } }
                             }
                             is Spot.InDock -> MenuRow("Remove from Dock", Sign.MINUS) { done { st.away("dock ${s.app}") { it.undock(s.app) } } }
-                            is Spot.InFolder -> MenuRow("Remove from Folder", Sign.MINUS) { done { Home.edit { l -> l.setFolder(s.folder, (l.items[s.folder] as FolderItem).apps - s.app) } } }
+                            is Spot.InFolder -> MenuRow("Remove from Folder", Sign.MINUS) { done { Home.edit { it.addApp(s.app) } } }
                             is Spot.InLibrary, is Spot.Recent -> if (!Home.layout.hasApp(s.app!!)) MenuRow("Add to Home Screen", Sign.PLUS) { done { Home.edit { it.addApp(s.app!!) } } }
                             else -> {}
                         }
@@ -171,9 +174,9 @@ private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getS
         when {
             query.isNotBlank() -> { val hits = Search.apps(query, metas, Home.usage.opens); if (hits.isEmpty()) Words("No app matches “$query”", Modifier.padding(top = 40.dp), 17.sp, onWallpaper = true) else AppGrid(st, hits.map { it.key }, "search", width) }
             list -> Alphabet(st, metas, width)
-            else -> LazyVerticalGrid(GridCells.Adaptive(200.dp), Modifier.widthIn(max = width).fillMaxHeight(), contentPadding = PaddingValues(24.dp, 4.dp, 24.dp, 24.dp), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            else -> { val at = rememberLazyGridState(); LazyVerticalGrid(GridCells.Adaptive(200.dp), Modifier.widthIn(max = width).fillMaxHeight().fades(at), at, contentPadding = PaddingValues(24.dp, 4.dp, 24.dp, 24.dp), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 items(groups, key = { it.name }) { g -> GroupTile(st, g) { open = g.name } }
-            }
+            } }
         }
     }
     val shown = groups.firstOrNull { it.name == open }
@@ -187,8 +190,8 @@ private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getS
     }
 }
 
-@Composable private fun AppGrid(st: HomeState, apps: List<String>, group: String, width: Dp, onWallpaper: Boolean = true) =
-    LazyVerticalGrid(GridCells.Adaptive(108.dp), Modifier.widthIn(max = width), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+@Composable private fun AppGrid(st: HomeState, apps: List<String>, group: String, width: Dp, onWallpaper: Boolean = true, at: androidx.compose.foundation.lazy.grid.LazyGridState = rememberLazyGridState()) =
+    LazyVerticalGrid(GridCells.Adaptive(108.dp), Modifier.widthIn(max = width).fades(at), at, contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items(apps, key = { it }) { a -> AppTile(st, Spot.InLibrary(a, group), 66.dp, true, onWallpaper = onWallpaper) }
     }
 
@@ -261,6 +264,14 @@ private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getS
 
 // --- sheets ---
 
+/** Scrolls, and fades out where there is more instead of cutting it off. */
+@Composable internal fun Modifier.scrolls(): Modifier = rememberScrollState().let { fades(it).verticalScroll(it) }
+private fun Modifier.fades(s: ScrollableState) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    drawContent(); val e = 30.dp.toPx()
+    if (s.canScrollBackward) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), 0f, e), size = GSize(size.width, e), blendMode = BlendMode.DstIn)
+    if (s.canScrollForward) drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - e, size.height), Offset(0f, size.height - e), GSize(size.width, e), blendMode = BlendMode.DstIn)
+}
+
 @Composable fun Sheets(st: HomeState, geo: Geo, activity: HomeActivity) = Stay(st.sheet) { sheet, p ->
     val low = sheet == Sheet.CUSTOMIZE
     if (sheet == Sheet.PICK_COLOUR) return@Stay ColourPicker(st, geo)
@@ -279,7 +290,7 @@ private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getS
 
 @Composable private fun Customize(st: HomeState) {
     val s = Home.settings; val dark = LocalInk.current.dark; val sample = (Home.layout.dock.firstOrNull { it in Home.apps } ?: Home.apps.keys.firstOrNull())
-    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.scrolls(), Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             for ((l, n) in listOf(Look.DEFAULT to "Default", Look.DARK to "Dark", Look.CLEAR to "Clear", Look.TINTED to "Tinted")) {
                 val on = s.look == l; val ink = LocalInk.current
@@ -347,7 +358,7 @@ private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getS
     returns() // the default home may have changed meanwhile
     val s = Home.settings; val u = Updater.state; val scope = rememberCoroutineScope(); var note by remember { mutableStateOf<String?>(null) }; var rooted by remember { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) scope.launch { note = "Setting wallpaper…"; note = withContext(Dispatchers.IO) { runCatching { Wallpaper.set(uri) }.fold({ null }, { "That picture could not be opened" }) } } }
-    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.scrolls(), Arrangement.spacedBy(14.dp)) {
         if (!isHome(activity)) Panel { Words("Slate is not your home app yet", Modifier.padding(18.dp, 14.dp, 18.dp, 4.dp), weight = FontWeight.SemiBold); Words("Choose Slate so the Home gesture opens it.", Modifier.padding(horizontal = 18.dp), 14.sp, LocalInk.current.soft); PushButton("Choose home app", Modifier.padding(14.dp), true) { activity.startActivity(Intent(Android.ACTION_HOME_SETTINGS)) } }
         Panel {
             Words("Wallpaper", Modifier.padding(18.dp, 14.dp, 18.dp, 0.dp), weight = FontWeight.SemiBold)
@@ -410,7 +421,7 @@ private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getS
     val back = returns(); val home = remember(back) { isHome(activity) }; val installs = remember(back) { activity.packageManager.canRequestPackageInstalls() }
     val scope = rememberCoroutineScope(); var note by remember { mutableStateOf("Or keep the one Slate comes with.") }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) scope.launch { note = "Setting wallpaper…"; note = withContext(Dispatchers.IO) { runCatching { Wallpaper.set(uri) }.fold({ "Wallpaper set." }, { "That picture could not be opened." }) } } }
-    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.scrolls(), Arrangement.spacedBy(12.dp)) {
         Step("Make Slate your home screen", "Choose Slate, then Always. You can change back in Slate Settings.", home, "Choose") { activity.startActivity(Intent(Android.ACTION_HOME_SETTINGS)) }
         Step("Let Slate update itself", "Android asks for this once.", installs, "Allow") { activity.startActivity(Intent(Android.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))) }
         Step("Pick a wallpaper", note, false, "Choose") { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }

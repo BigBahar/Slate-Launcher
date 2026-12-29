@@ -16,5 +16,13 @@ class ControlsTest {
     @Test fun moveKeepsEverything() { val l = Controls.move(Controls.first, Knob.SETTINGS, 0); assertEquals(Knob.SETTINGS, l[0].knob); assertEquals(Controls.first.toSet(), l.toSet()); assertEquals(l, Controls.move(l, Knob.TORCH, 2)); assertEquals(Knob.SETTINGS, Controls.move(l, Knob.SETTINGS, 99).last().knob) }
     @Test fun textGoesBothWays() { assertEquals(Controls.first, Controls.parse(Controls.text(Controls.first))); assertEquals(emptyList<Tile>(), Controls.parse("")) }
     @Test fun badTextIsRefused() { for (t in listOf("wifi:9x9", "nothing", "wifi,wifi")) assertThrows(IllegalArgumentException::class.java) { Controls.parse(t) } }
+    @Test fun damagedSettingsKeepWhatTheyCan() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
+        fun read(controls: String) = json.decodeFromString(Settings.serializer(), """{"tintHue":120,"controls":$controls}""")
+        assertEquals(listOf(Tile(Knob.VOLUME)), read("\"wifi:9x1,lamp,volume,volume,media:0x0\"").controls)
+        for (bad in listOf("[{\"knob\":\"WIFI\",\"w\":9,\"h\":1}]", "{}")) assertEquals(Controls.first, read(bad).controls)
+        assertEquals(120f, read("[7]").tintHue)
+        val s = Settings(controls = listOf(Tile(Knob.DARK), Tile(Knob.MEDIA, 4, 2))); assertEquals(s, json.decodeFromString(Settings.serializer(), json.encodeToString(Settings.serializer(), s)))
+    }
     @Test fun emptyHasNoRows() = assertEquals(0, Controls.rows(emptyList()))
 }
