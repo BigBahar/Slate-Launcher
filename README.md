@@ -1,7 +1,7 @@
 # Slate
 
 A home screen for Android tablets that works like the one on an iPad: pages with free placement, a Dock with
-recent apps, folders, wiggling edit mode, hold menus, widgets, Smart Stacks, Today View, App Library, pull-down search, and icons in Default, Dark,
+recent apps, folders, wiggling edit mode, hold menus, widgets, Smart Stacks, Today View, App Library, pull-down search, Control Center, and icons in Default, Dark,
 Clear and Tinted looks. Android 13 or newer.
 
 Slate is not made or approved by Apple, and contains no Apple artwork or fonts. The font is
@@ -46,6 +46,10 @@ wallpaper, the pictures in Photos, or which apps you use most. On another tablet
 | Contacts | Finding people in search. Asked only when you tap "Search contacts too" |
 | Calendar | The Calendar widget. Asked only when you tap it |
 | Notification access | The numbers on icons. Slate only counts: it does not read or keep what notifications say. Off until you allow it in Slate Settings |
+| Accessibility | The Dock on top of other apps, Control Center, and its buttons for a screenshot, the lock screen and the power menu. Slate never reads what is on the screen. Off until you turn it on |
+| Change system settings | Brightness and rotation lock in Control Center. Asked only when you use them |
+| Do not disturb access | That button in Control Center. Asked only when you use it |
+| Root (not needed) | With "Use root" on, Control Center switches Wi-Fi, Bluetooth, flight mode and dark mode itself. Without it, those buttons open Android's own page |
 | Set wallpaper | Showing your wallpaper behind apps as they open |
 | Start with the tablet | Keeping the 6-hour update check after a restart |
 | Uninstall apps | The Uninstall button. Android always asks first |
@@ -66,9 +70,10 @@ slatectl layout get > layout.json
 | Area | Commands |
 |---|---|
 | Look around | `status` `apps` `library` `search` `shortcuts` `open` `app-info` `open-setting` `web` |
-| Arrange | `place` `move` `remove` `layout` `folder-add` `folder-rename` `folder-order` `folder-out` `dock-add` `dock-remove` `page-move` `page-hide` |
+| Arrange | `place` `move` `remove` `layout` `folder-add` `folder-rename` `folder-order` `folder-out` `dock-add` `dock-remove` `page-move` `page-hide` `close-gaps` |
 | Widgets | `widgets` `widget-add` `widget-size` `widget-setup` `widget-stack` `widget-unstack` `stack-order` `today-move` `weather` `photos` `calendar` `badges` |
 | Dock over other apps | `allow layer` `app-dock` |
+| Control Center | `allow layer` `allow brightness` `allow quiet` `control-center` `controls` `control` |
 | Set up | `go` `allow` `settings` `wallpaper` `home-app` `uninstall` `check-update` `backup` `restore` |
 | Develop | `build` `install` `release` |
 

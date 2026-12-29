@@ -26,9 +26,9 @@ import kotlinx.coroutines.launch
     LaunchedEffect(Unit) { focus.requestFocus() }
     val dock = Home.layout.dock.filter { it in Home.apps }; val recents = Home.dockRecents()
     BoxWithConstraints(Modifier.fillMaxSize().focusRequester(focus).focusable().catchTaps(leave).onPreviewKeyEvent { if (it.key == Key.Back || it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) leave(); true } else false }, Alignment.BottomCenter) {
-        val icon = minOf(66.dp, (maxWidth - 104.dp) / (dock.size + recents.size).coerceAtLeast(1) - 14.dp)
+        val icon = minOf(72.dp, (maxWidth - 104.dp) / (dock.size + recents.size).coerceAtLeast(1) - 14.dp)
         Row(Modifier.padding(bottom = 26.dp).graphicsLayer { translationY = (1 - up.value) * (size.height + 26.dp.toPx()); alpha = if (motion) 1f else up.value }
-            .glass(32.dp).catchTaps().padding(13.dp).semantics { paneTitle = "Dock" }, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            .glass(31.dp).catchTaps().padding(10.dp).semantics { paneTitle = "Dock" }, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             @Composable fun app(key: String) = Box(Modifier.press("Open", radius = icon * 0.28f) { Home.open(Home.app, key); close() }.semantics { contentDescription = Home.apps[key]?.label ?: "" }) { AppPicture(key, icon) }
             for (a in dock) key(a) { app(a) }
             if (dock.isNotEmpty() && recents.isNotEmpty()) Box(Modifier.size(1.dp, icon * 0.8f).background(LocalInk.current.line))

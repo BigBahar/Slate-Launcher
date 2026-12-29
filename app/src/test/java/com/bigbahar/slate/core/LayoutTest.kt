@@ -28,6 +28,34 @@ class LayoutTest {
         assertEquals(Pos(0, 0, 0), l.land["i2"]); assertEquals(Pos(0, 1, 0), l.land["i1"])
     }
 
+    /** The apps of a page in reading order, with a dot for each empty cell, up to the last app. */
+    private fun Layout.row(side: Side = Side.LAND, page: Int = 0) = (0 until side.rows * side.cols).joinToString("") { i -> itemAt(side, page, i % side.cols, i / side.cols)?.let { id -> (items[id] as? AppItem)?.app?.removePrefix("app") ?: "#" } ?: "." }.trimEnd('.')
+
+    @Test fun theNextAppsCloseTheGap() {
+        val l = apps(9)
+        for (x in listOf(l.toDock("app3"), l.removeApp("app3"), l.remove("i3"))) for (s in Side.entries) assertEquals("12456789", x.ok().row(s))
+        assertEquals("1245#789", l.intoFolder("app3", "i6").ok().row())
+    }
+    @Test fun aGapLeftOnPurposeStays() {
+        val l = apps(6).move("i6", Side.LAND, Pos(0, 2, 1)).ok(); assertEquals("12345...6", l.row())
+        assertEquals("1345....6", l.toDock("app2").ok().row()); assertEquals("123456", l.closeGaps(Side.LAND).ok().row())
+    }
+    @Test fun anAppDroppedBetweenOthersPushesThemAlong() {
+        val l = apps(9)
+        assertEquals("234156789", l.move("i1", Side.LAND, Pos(0, 3, 0)).ok().row()); assertEquals("912345678", l.move("i9", Side.LAND, Pos(0, 0, 0)).ok().row())
+        assertEquals("12x3456789", l.addApp("x", Side.LAND, Pos(0, 2, 0)).ok().row())
+        val full = apps(30).addApp("x", Side.LAND, Pos(0, 0, 0)).ok(); assertEquals("30", full.row(page = 1)); assertEquals(31, full.allApps().size)
+    }
+    @Test fun appsFlowAroundAWidget() {
+        val l = apps(8).addWidget(Size.S, "clock", at = Pos(0, 0, 0)).ok(); val n = l.closeGaps(Side.LAND).ok()
+        assertEquals(8, n.toDock("app1").ok().allApps().size); assertFalse('.' in n.toDock("app1").row()); assertFalse('.' in n.remove("i9").ok().row())
+    }
+    @Test fun aFolderOfOneIsAnApp() {
+        val f = apps(3).intoFolder("app1", "i2").ok()
+        for (l in listOf(f.setFolder("i2", listOf("app2")), f.toDock("app1"), f.removeApp("app1"))) { assertEquals(AppItem("i2", "app2"), l.ok().items["i2"]); assertEquals(f.land["i2"], l.land["i2"]) }
+        val old = f.copy(items = f.items + ("i2" to FolderItem("i2", "Old", listOf("app2")))); assertEquals(AppItem("i2", "app2"), old.withoutSmallFolders().ok().items["i2"])
+    }
+
     @Test fun widgetOnAFullPagePushesAppsOn() {
         val l = apps(30).addWidget(Size.L, "clock", at = Pos(0, 0, 0)).ok()
         assertEquals(Pos(0, 0, 0), l.land["i31"]); assertEquals(30, l.allApps().size); assertEquals(16, l.onPage(Side.LAND, 1).size)
@@ -40,8 +68,7 @@ class LayoutTest {
         assertEquals(listOf("app2", "app1"), (l.items["i2"] as FolderItem).apps); assertNull(l.items["i1"])
         l = l.outOfFolder("i2", "app1", Side.LAND, Pos(0, 5, 4)).ok()
         assertEquals(listOf("app1", "app2", "app3"), l.allApps())
-        l = l.outOfFolder("i2", "app2", Side.LAND, Pos(0, 4, 4)).ok()
-        assertNull(l.items["i2"]); assertEquals(listOf("app1", "app2", "app3"), l.allApps())
+        assertEquals(AppItem("i2", "app2"), l.items["i2"]); assertEquals(listOf("app1", "app2", "app3"), l.allApps())
     }
 
     @Test fun uninstallCleansEverywhere() {

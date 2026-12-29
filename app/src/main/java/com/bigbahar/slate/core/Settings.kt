@@ -17,6 +17,13 @@ data class Settings(
     val solidGlass: Boolean = false,
     /** The Dock can be pulled up inside other apps, once the accessibility permission is given. */
     val appDock: Boolean = true,
+    /** Control Center opens from the top right corner, with the same permission. */
+    val controlCenter: Boolean = true,
+    val controls: List<Tile> = Controls.first,
+    /** Slate's own time, date, Wi-Fi and battery on the home screen, in place of Android's status bar. Needs Control Center. */
+    val statusBar: Boolean = true,
+    /** Lets Slate use root for what Android keeps from apps, such as switching Wi-Fi. */
+    val root: Boolean = false,
     val newAppsHome: Boolean = true,
     val autoUpdate: Boolean = true,
     /** Numbers on icons for waiting notifications. */
@@ -39,6 +46,10 @@ data class Settings(
             "largeIcons" -> copy(largeIcons = bool())
             "dockRecents" -> copy(dockRecents = bool())
             "dockLibrary" -> copy(dockLibrary = bool())
+            "controlCenter" -> copy(controlCenter = bool())
+            "controls" -> copy(controls = Controls.parse(value))
+            "statusBar" -> copy(statusBar = bool())
+            "root" -> copy(root = bool())
             "appDock" -> copy(appDock = bool())
             "solidGlass" -> copy(solidGlass = bool())
             "newAppsHome" -> copy(newAppsHome = bool())

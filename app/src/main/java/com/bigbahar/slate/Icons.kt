@@ -82,7 +82,9 @@ object Icons {
                 Look.TINTED -> { plate(c, s.dark, s.tint); glyph(c, l, if (s.dark) s.tint else Color.WHITE) }
             }
             c.restore()
-            edge(c, shape, if (s.look == Look.CLEAR) 0.55f else 0.22f)
+            // A hair of shade keeps a white icon apart from a light picture behind it.
+            if (s.look != Look.CLEAR) c.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = PX * 0.012f; color = 0x24000000 })
+            edge(c, shape, if (s.look == Look.CLEAR) 0.55f else 0.42f)
             // clipPath leaves hard steps; cutting with an antialiased path smooths them.
             c.drawPath(Path().apply { addRect(0f, 0f, PX.toFloat(), PX.toFloat(), Path.Direction.CW); op(shape, Path.Op.DIFFERENCE) }, Paint(Paint.ANTI_ALIAS_FLAG).apply { blendMode = BlendMode.DST_OUT })
         }

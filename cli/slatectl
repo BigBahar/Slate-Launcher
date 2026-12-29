@@ -161,6 +161,10 @@ def allow(a):
         adb(a, "shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "allow" if want else "default")
     elif a.what == "badges":
         adb(a, "shell", "cmd", "notification", "allow_listener" if want else "disallow_listener", f"{PKG}/{PKG}.Badges")
+    elif a.what == "brightness":
+        adb(a, "shell", "appops", "set", PKG, "WRITE_SETTINGS", "allow" if want else "default")
+    elif a.what == "quiet":
+        adb(a, "shell", "cmd", "notification", "allow_dnd" if want else "disallow_dnd", PKG)
     elif a.what == "layer":
         # Other apps' accessibility services share this list, so only Slate's entry changes.
         me = f"{PKG}/{PKG}.SystemLayer"; key = ("shell", "settings")
@@ -172,6 +176,26 @@ def allow(a):
     else:
         adb(a, "shell", "appwidget", "grantbind" if want else "revokebind", "--package", PKG, "--user", "0")
     show(a, {a.what: want}, f"{a.what} {'allowed' if want else 'no longer allowed'}")
+
+
+def control_center(a):
+    r = call(a, "control-center", do=a.do)
+    show(a, r, f"allowed: {'yes' if r['allowed'] else 'no (slatectl allow layer)'}\nsetting controlCenter: {'on' if r['on'] else 'off'}\non screen: {'yes' if r['open'] else 'no'}")
+
+
+def controls(a):
+    r = call(a, "controls", set=a.set)
+    rows = [f"{'*' if x['shown'] else ' '} {x['control']:11} {str(x['level']) + '%' if x['level'] is not None else 'on' if x['on'] else 'off' if x['control'] in SWITCHES else ''}" for x in r["controls"]]
+    s = r["song"]
+    show(a, r, "\n".join(rows) + f"\narranged: {r['arranged']}" + (f"\n{'playing' if s['playing'] else 'paused'}: {s['title']} - {s['artist']}" if s else ""))
+
+
+SWITCHES = ("wifi", "bluetooth", "airplane", "rotation", "quiet", "dark", "torch")
+
+
+def control(a):
+    r = call(a, "control", name=a.name, value=a.value)
+    show(a, r, f"{a.name}: {r['page']}" if r["page"] else f"{a.name}: {r['level']}%" if r["level"] is not None else f"{a.name}: {'on' if r['on'] else 'off'}" if a.name.lower() in SWITCHES else f"{a.name}: done")
 
 
 def app_dock(a):
@@ -343,7 +367,10 @@ def main():
     add("photos", photos, "Pictures in the Photos widget", "photos add beach.jpg", arg("what", choices=["list", "add", "clear"]), arg("pictures", nargs="*"))
     add("calendar", calendar, "What the Calendar widget reads: the next 7 days", "calendar --json")
     add("badges", badges, "Waiting notifications for each app", "badges --json")
-    add("allow", allow, "Give Slate a permission without touching the tablet, or --remove it", "allow calendar", arg("what", choices=["calendar", "contacts", "badges", "widgets", "updates", "layer"]), arg("--remove", action="store_true"))
+    add("allow", allow, "Give Slate a permission without touching the tablet, or --remove it", "allow calendar", arg("what", choices=["calendar", "contacts", "badges", "widgets", "updates", "layer", "brightness", "quiet"]), arg("--remove", action="store_true"))
+    add("control-center", control_center, "Open or close Control Center (needs: allow layer)", "control-center show", arg("do", nargs="?", default="status", choices=["status", "show", "hide"]))
+    add("controls", controls, "Every control and its state; * marks those shown. --set arranges them, with sizes", "controls --set wifi:2x1,media:2x2,volume,dark", arg("--set", metavar="LIST", help="comma separated, or: default"))
+    add("control", control, "Use one control: on, off, toggle, a number for sliders, play, pause, next, previous, or more for its settings page", "control volume 40", arg("name"), arg("value", nargs="?", default="toggle"))
     add("app-dock", app_dock, "The Dock on top of the app that is open (needs: allow layer)", "app-dock show", arg("do", nargs="?", default="status", choices=["status", "show", "hide"]))
     add("go", go, "Show a part of the home screen", "go today", arg("where", choices=["home", "today", "library", "search", "edit", "widgets", "settings"]))
     add("folder-add", lambda a: edit(a, "folder-add", app=a.app, onto=a.onto, name=a.name), "Put an app into a folder, or on an app to make one", "folder-add Maps Clock --name Tools", arg("app"), arg("onto"), arg("--name"))
@@ -352,6 +379,7 @@ def main():
     add("folder-order", lambda a: edit(a, "folder-order", item=a.folder, app=a.app, index=a.index), "Move an app inside its folder", "folder-order Tools Maps 0", arg("folder"), arg("app"), arg("index", type=int))
     add("dock-add", lambda a: edit(a, "dock-add", app=a.app, index=a.index), "Put an app in the Dock", "dock-add Maps --index 0", arg("app"), arg("--index", type=int))
     add("dock-remove", lambda a: edit(a, "dock-remove", app=a.app), "Take an app out of the Dock", "dock-remove Maps", arg("app"))
+    add("close-gaps", lambda a: edit(a, "close-gaps", side=a.side), "Move the apps up so that no empty place is left between them", "close-gaps --side port", side)
     add("page-move", lambda a: edit(a, "page-move", side=a.side, **{"from": a.page, "to": a.to}), "Change the order of the pages", "page-move 2 0", arg("page", type=int), arg("to", type=int), side)
     add("page-hide", lambda a: edit(a, "page-hide", side=a.side, page=a.page, hide=not a.show), "Hide a page, or --show it again", "page-hide 1", arg("page", type=int), arg("--show", action="store_true"), side)
     add("library", library, "App Library groups, or every app from A to Z", "library --az", arg("--az", action="store_true"))

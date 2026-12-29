@@ -72,6 +72,7 @@ class Ctl : BroadcastReceiver() {
                 edit { l -> l.setFolder(f, (now - k).toMutableList().apply { add(a.getInt("index").coerceIn(0, size), k) }) }
             }
             "dock-remove" -> main { edit { it.undock(app()) } }
+            "close-gaps" -> main { edit { it.closeGaps(side()) } }
             "page-move" -> main { edit { it.movePage(side(), a.getInt("from"), a.getInt("to")) } }
             "page-hide" -> main { val n = a.getInt("page"); check(n in 0 until Home.layout.pages(side())) { "There is no page $n" }; check(!a.getBoolean("hide") || Home.layout.visiblePages(side()) != listOf(n)) { "One page always stays visible" }; edit { it.hidePage(side(), a.getInt("page"), a.getBoolean("hide")) } }
             "wallpaper-file" -> File(c.getExternalFilesDir(null), "wallpaper.in").let { f -> try { f.inputStream().use { Wallpaper.set(it) } } finally { f.delete() } }
@@ -137,13 +138,42 @@ class Ctl : BroadcastReceiver() {
             }
             "calendar" -> { check(Live.calendarAllowed) { "Slate may not read the calendar. Run: slatectl allow calendar" }
                 r.put("events", JSONArray(Live.agenda().map { JSONObject().put("title", it.title).put("begin", it.begin).put("end", it.end).put("allDay", it.allDay) })) }
+            "control-center" -> main {
+                val l = SystemLayer.now
+                when (s("do")) {
+                    "show" -> { checkNotNull(l) { "Slate may not draw over other apps yet. Run: slatectl allow layer" }; check(l.showCenter()) { "Control Center shows only while the tablet is unlocked, Slate is the home app and the setting controlCenter is on" } }
+                    "hide" -> l?.close()
+                }
+                r.put("allowed", l != null).put("on", Home.settings.controlCenter).put("open", l?.centerOpen == true)
+            }
+            "controls" -> {
+                if (a.has("set")) { val l = if (a.getString("set") == "default") Controls.first else Controls.parse(a.getString("set")); main { Home.change { it.copy(controls = l) } } }
+                val n = Quick.read()
+                r.put("arranged", Controls.text(Home.settings.controls)).put("root", Home.settings.root)
+                    .put("controls", JSONArray(Knob.entries.filter { Quick.available(it) }.map { k -> JSONObject().put("control", k.name.lowercase()).put("title", k.title).put("shown", Home.settings.controls.any { it.knob == k }).put("on", k in n.on).put("level", n.level[k]?.let { Math.round(it * 100) } ?: JSONObject.NULL) }))
+                    .put("song", n.song?.let { JSONObject().put("title", it.title).put("artist", it.artist).put("playing", it.playing).put("app", it.app) } ?: JSONObject.NULL)
+            }
+            "control" -> {
+                val k = Controls.knob(s("name")); val v = a.optString("value", "toggle").lowercase(); check(Quick.available(k)) { "This tablet has no ${k.title.lowercase()}" }
+                val keys = mapOf("play" to android.view.KeyEvent.KEYCODE_MEDIA_PLAY, "pause" to android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, "next" to android.view.KeyEvent.KEYCODE_MEDIA_NEXT, "previous" to android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                var page: String? = null
+                when {
+                    v == "more" -> check(Quick.more(k)) { "${k.title} has no page of its own" }
+                    k.slider -> { val f = v.toFloatOrNull()?.takeIf { it in 0f..100f } ?: throw IllegalArgumentException("${k.title} takes a number from 0 to 100"); check(Quick.level(k, f / 100)) { "Slate may not change that yet. Run: slatectl allow brightness" } }
+                    k == Knob.MEDIA && v in keys -> Quick.play(keys.getValue(v))
+                    v == "toggle" -> page = Quick.press(k).page
+                    v == "on" || v == "off" -> page = Quick.press(k, v == "on").page
+                    else -> throw IllegalArgumentException("$v does not fit ${k.title}")
+                }
+                val n = Quick.read(); r.put("on", k in n.on).put("level", n.level[k]?.let { Math.round(it * 100) } ?: JSONObject.NULL).put("page", page?.ifEmpty { "opened" } ?: JSONObject.NULL)
+            }
             "app-dock" -> main {
                 val l = SystemLayer.now
                 when (s("do")) {
-                    "show" -> { checkNotNull(l) { "Slate may not draw over other apps yet. Run: slatectl allow layer" }; check(l.show()) { "The Dock shows only inside another app, while the tablet is unlocked, Slate is the home app and the setting appDock is on" } }
+                    "show" -> { checkNotNull(l) { "Slate may not draw over other apps yet. Run: slatectl allow layer" }; check(l.showDock()) { "The Dock shows only inside another app, while the tablet is unlocked, Slate is the home app and the setting appDock is on" } }
                     "hide" -> l?.close()
                 }
-                r.put("allowed", l != null).put("on", Home.settings.appDock).put("open", l?.open == true)
+                r.put("allowed", l != null).put("on", Home.settings.appDock).put("open", l?.dockOpen == true)
             }
             "badges" -> main { r.put("allowed", Badges.allowed).put("counts", JSONObject(Badges.counts as Map<*, *>)) }
             "app-info" -> main { check(Find.info(Home.apps.getValue(app()))) { "It could not be opened" } }

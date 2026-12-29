@@ -12,6 +12,9 @@ import com.bigbahar.slate.ui.SlateTheme
 class HomeActivity : ComponentActivity() {
     /** Set by the screen; the Home gesture calls it. */
     var onHome: () -> Unit = {}
+    /** Slate is on screen again after another app, or after the tablet slept. */
+    var onBack: (slept: Boolean) -> Unit = {}
+    private var away = false; private var slept = false
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -39,7 +42,9 @@ class HomeActivity : ComponentActivity() {
         if (i.hasCategory(Intent.CATEGORY_HOME)) onHome()
     }
 
-    override fun onStop() { super.onStop(); if (now === this) visible = false; SystemLayer.now?.sync(); Widgets.stop(); Live.stop(this) }
+    // A tablet that goes to sleep can pause Slate without stopping it.
+    override fun onPause() { super.onPause(); if (!getSystemService(android.os.PowerManager::class.java).isInteractive) { away = true; slept = true } }
+    override fun onStop() { super.onStop(); away = true; if (now === this) visible = false; SystemLayer.now?.sync(); Widgets.stop(); Live.stop(this) }
     override fun onDestroy() { super.onDestroy(); if (now === this) now = null }
     companion object {
         const val ASK = 41
@@ -50,6 +55,7 @@ class HomeActivity : ComponentActivity() {
     private var checked = 0L
     override fun onResume() {
         super.onResume(); visible = true; now = this; SystemLayer.now?.sync(); Live.tick(); com.bigbahar.slate.ui.Motion.read(this)
+        if (away) { away = false; val slept = slept.also { slept = false }; onBack(slept) }
         val now = System.currentTimeMillis()
         if (now - checked > 3600_000L) { checked = now; Thread { Updater.check(install = false) }.start() }
     }

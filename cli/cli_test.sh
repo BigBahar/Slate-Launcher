@@ -15,11 +15,11 @@ ok place c place Maps 0 3 2; has "Maps at 3,2" "l['land'][next(iter(l['items']))
 ok "place Clock" c place Clock; ok move c move Maps 1 0 0; has "Maps on page 1" "l['land'][next(iter(l['items']))]['page']==1"
  ok folder-add c folder-add Maps Clock --name Tools; has folder "[i for i in l['items'].values() if i.get('name')=='Tools']"
 ok folder-rename c folder-rename Tools Travel; has renamed "[i for i in l['items'].values() if i.get('name')=='Travel']"
-ok "second app" c folder-add Clock Travel; ok folder-order c folder-order Travel Maps 0; ok folder-out c folder-out Travel Maps 0 2 2; ok dock-add c dock-add Maps --index 0; has "in the Dock" "len(l['dock'])==1"
+ok "second app" c folder-add Clock Travel; ok folder-order c folder-order Travel Maps 0; ok folder-out c folder-out Travel Maps 0 2 2; has "a folder of one is an app again" "not [i for i in l['items'].values() if i['type']=='folder']"; ok close-gaps c close-gaps; has "no gap left" "sorted([p['page'],p['y'],p['x']] for p in l['land'].values())==[[0,0,0],[0,0,1]]"; ok dock-add c dock-add Maps --index 0; has "in the Dock" "len(l['dock'])==1"
 ok dock-remove c dock-remove Maps; has "Dock empty" "not l['dock']"
 ok "place Photos" c place Photos 2 0 0; ok page-move c page-move 2 0; ok page-hide c page-hide 1; ok "page-hide --show" c page-hide 1 --show; ok remove c remove Photos
 ok library c library --json; ok search c search "12*(3+4)" --json; grep -q 84 "$T/out" || { bad=$((bad+1)); echo "FAIL sum"; }
-for kv in look=dark tone=dark tintHue=120 tintSaturation=0.5 largeIcons=true dockRecents=false dockLibrary=false solidGlass=true appDock=false newAppsHome=false autoUpdate=false; do
+for kv in look=dark tone=dark tintHue=120 tintSaturation=0.5 largeIcons=true dockRecents=false dockLibrary=false solidGlass=true appDock=false controlCenter=false statusBar=false newAppsHome=false autoUpdate=false; do
   ok "settings $kv" c settings set "${kv%=*}" "${kv#*=}"; c settings get --json | grep -q "\"${kv%=*}\"" || { bad=$((bad+1)); echo "FAIL ${kv%=*} not shown"; }; done
 c layout set "$T/empty.json" >/dev/null; adb -s "$S" exec-out screencap -p > "$T/pic.png"
 ok widgets c widgets --json; ok widget-add c widget-add clock 0 0 0; ok "widget-add battery" c widget-add battery 0 3 0; ok "widget-add --today" c widget-add clock --today; ok "today weather" c widget-add weather --today --size M
@@ -43,7 +43,12 @@ ok "library --az" c library --az; ok shortcuts c shortcuts Clock --json; no "che
 ok "search shortcuts" c search alarm --json; grep -qi '"shortcuts": \[$' "$T/out" || { bad=$((bad+1)); echo "FAIL search finds no app shortcut"; }
 top() { n=$((n+1)); sleep 2; adb -s "$S" shell "dumpsys activity activities 2>/dev/null | grep -m1 topResumed" | grep -qi "$1" || { bad=$((bad+1)); echo "FAIL $1 is not on screen"; }; }
 c settings set appDock true >/dev/null; ok "allow layer" c allow layer; c go home >/dev/null; sleep 2; no "app-dock show at home" c app-dock show; c open Clock >/dev/null; sleep 2; ok "app-dock show" c app-dock show; ok app-dock c app-dock --json; grep -q '"open": true' "$T/out" || { bad=$((bad+1)); echo "FAIL the Dock is not open"; }
-ok "app-dock hide" c app-dock hide; ok "allow layer --remove" c allow layer --remove; sleep 1; no "app-dock show without permission" c app-dock show; adb -s "$S" shell input keyevent HOME
+ok "app-dock hide" c app-dock hide
+ok "allow brightness" c allow brightness; ok "allow quiet" c allow quiet; c settings set controlCenter true >/dev/null; ok "control-center show" c control-center show; ok control-center c control-center --json; grep -q '"open": true' "$T/out" || { bad=$((bad+1)); echo "FAIL Control Center is not open"; }; ok "control-center hide" c control-center hide
+ok "control volume" c control volume 40; ok "control brightness" c control brightness 60 --json; grep -qE '"level": (59|60|61)' "$T/out" || { bad=$((bad+1)); echo "FAIL brightness is not 60"; }; for v in on off; do ok "control rotation $v" c control rotation $v; ok "control quiet $v" c control quiet $v; done; ok "control media" c control media pause
+ok "controls --set" c controls --set wifi:1x1,volume,dark --json; grep -q '"arranged": "wifi:1x1,volume:1x2,dark:1x1"' "$T/out" || { bad=$((bad+1)); echo "FAIL controls not arranged"; }; ok "controls --set default" c controls --set default; ok "control more" c control wifi more; top settings
+no "unknown control" c control lamp on; no "bad level" c control volume 140; no "bad size" c controls --set wifi:9x9; no "a slider has no switch" c control volume on; ok "allow brightness --remove" c allow brightness --remove; ok "allow quiet --remove" c allow quiet --remove; no "brightness without permission" c control brightness 50
+ok "allow layer --remove" c allow layer --remove; sleep 1; no "app-dock show without permission" c app-dock show; adb -s "$S" shell input keyevent HOME
 ok home-app c home-app; ok open c open Settings; top settings; ok "open from another app" c open Clock; top clock; ok app-info c app-info Clock; top settings
 ok open-setting c open-setting Bluetooth; ok "shortcuts --open" c shortcuts Clock --open "New timer"; top clock; ok web c web slate; ok "home-app --choose" c home-app --choose; adb -s "$S" shell input keyevent HOME
 ok "backup to stdout" c backup; ok "restore from stdin" bash -c "./slatectl restore - -s $S < $T/keep.json"

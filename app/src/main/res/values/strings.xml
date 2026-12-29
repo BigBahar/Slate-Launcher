@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="layer">Shows Slate’s Dock on top of other apps when you swipe up from just above the bottom edge. Slate does not read what is on the screen.</string>
+    <string name="layer">Shows Slate’s Dock on top of other apps when you swipe up from just above the bottom edge, and Control Center when you swipe down from the top right corner. Its buttons can lock the screen, take a screenshot and open the power menu. Slate does not read what is on the screen.</string>
 </resources>

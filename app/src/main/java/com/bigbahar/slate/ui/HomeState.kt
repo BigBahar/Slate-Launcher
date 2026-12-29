@@ -13,6 +13,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import com.bigbahar.slate.Home
 import com.bigbahar.slate.Widgets
 import com.bigbahar.slate.core.*
@@ -32,6 +34,8 @@ sealed interface Spot {
     data class InLibrary(override val app: String, val group: String) : Spot
     data class InToday(val id: String) : Spot { override val app: String? = null }
     data object LibraryButton : Spot { override val app: String? = null }
+    /** Nowhere to be seen: it goes into a folder or a stack. */
+    data object Inside : Spot { override val app: String? = null }
 }
 
 sealed interface Drop {
@@ -49,17 +53,29 @@ class Drag(val from: Spot, val item: Item?, val start: Rect, val grab: Offset, a
 
 enum class Sheet { WELCOME, CUSTOMIZE, PAGES, SETTINGS, PICK_COLOUR, WIDGETS, WIDGET }
 
+/** An app growing out of its icon: 0 is the icon, 1 the whole screen. */
+class Opening(val spot: Spot, val app: String, val from: Rect) { val at = Animatable(0f) }
+
+/** Where things are on screen now. Asked at the moment of a touch, because an animation can have moved them since they were laid out. */
+class Spots {
+    private val at = HashMap<Spot, LayoutCoordinates>()
+    operator fun set(s: Spot, c: LayoutCoordinates) { at[s] = c }
+    operator fun get(s: Spot): Rect? = at[s]?.takeIf { it.isAttached }?.boundsInRoot()
+    fun remove(s: Spot) { at.remove(s) }
+    fun find(p: Offset, f: (Spot) -> Boolean) = at.keys.firstOrNull { f(it) && get(it)?.contains(p) == true }
+}
+
 /** Where everything goes, in pixels from the top left of the screen. */
 class Geo(val screen: Size, val density: Float, val top: Float, val bottom: Float, val rtl: Boolean, val large: Boolean) {
     val side = if (screen.width >= screen.height) Side.LAND else Side.PORT
     private fun dp(v: Float) = v * density
-    val dockHeight = dp(92f)
+    val dockHeight = dp(96f)
     val dockTop = screen.height - bottom - dp(14f) - dockHeight
     val dotsTop = dockTop - dp(34f)
     private val marginX = if (side == Side.LAND) screen.width * 0.055f else screen.width * 0.05f
     val grid = Rect(marginX, top + dp(30f), screen.width - marginX, dotsTop - dp(4f))
     val cell = Size(grid.width / side.cols, grid.height / side.rows)
-    val icon = if (large) minOf(cell.width * 0.66f, cell.height * 0.80f, dp(98f)) else minOf(cell.width * 0.54f, (cell.height - dp(24f)) * 0.78f, dp(78f))
+    val icon = if (large) minOf(cell.width * 0.66f, cell.height * 0.80f, dp(98f)) else minOf(cell.width * 0.60f, (cell.height - dp(24f)) * 0.90f, dp(76f))
 
     fun rect(p: Pos, w: Int, h: Int): Rect {
         val x = if (rtl) side.cols - p.x - w else p.x
@@ -111,7 +127,43 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
     var launch: (Spot, Rect) -> Unit = { _, _ -> }
     private var dwell: Job? = null
 
-    val spots = HashMap<Spot, Rect>()
+    val spots = Spots()
+    /** 0 at rest, 1 when the home screen has stepped back behind an app, -1 when its icons are still to fly in after the tablet slept. */
+    val depth = Animatable(0f)
+    var opening by mutableStateOf<Opening?>(null)
+    private var depthJob: Job? = null
+    /** Items and Dock apps that were on screen before. Any other one grows in. */
+    val seen = HashSet<String>()
+    /** What is shrinking away: an item, or an app of the Dock. */
+    var going by mutableStateOf<String?>(null)
+
+    fun stepBack(s: Spot, from: Rect) {
+        if (!Motion.on) return
+        val o = Opening(s, s.app!!, from); opening = o; depthJob?.cancel()
+        depthJob = scope.launch {
+            launch { depth.animateTo(1f, calm(0.45f)) }
+            launch { o.at.animateTo(1f, calm(0.4f)) }
+            // It may not have opened, or opened beside Slate in split screen.
+            kotlinx.coroutines.delay(2000); if ((context as com.bigbahar.slate.HomeActivity).lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) comeBack(false)
+        }
+    }
+    fun comeBack(slept: Boolean) {
+        depthJob?.cancel()
+        depthJob = scope.launch {
+            val o = opening
+            if (!Motion.on) { opening = null; depth.snapTo(0f); return@launch }
+            if (slept) { opening = null; depth.snapTo(-1f) }
+            launch { depth.animateTo(0f, calm(if (slept) 0.75f else 0.36f)) }
+            if (!slept && o != null) { o.at.animateTo(0f, calm(0.36f)); if (opening === o) opening = null }
+        }
+    }
+
+    /** Shrinks [key] away, then does [then]. */
+    fun away(key: String, then: (Desk) -> Desk) {
+        if (!Motion.on) return Home.edit(then)
+        going = key
+        scope.launch { kotlinx.coroutines.delay(170); Home.edit(then); going = null }
+    }
     val desk get() = preview ?: Home.layout
     val pages get() = Home.layout.visiblePages(side)
     /** A blank page is offered at the end while something is being dragged. */
@@ -121,11 +173,11 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
     val busy get() = menu != null || sheet != null || searching
 
     /** The item that must not be drawn on the page because it is under the finger or flying home. */
-    fun lifted(s: Spot) = drag?.let { it.from == s || s is Spot.OnPage && s.id == liftedId(it) } == true || landing?.first == s
+    fun lifted(s: Spot) = drag?.let { it.from == s || s is Spot.OnPage && s.id == liftedId(it) || s is Spot.InDock && s.app == it.from.app } == true || landing?.first == s || opening?.spot == s
     private fun liftedId(d: Drag) = (d.from as? Spot.OnPage)?.id ?: "i${Home.layout.nextId}"
 
     fun hit(p: Offset): Spot? {
-        fun find(f: (Spot) -> Boolean) = spots.entries.firstOrNull { (s, r) -> f(s) && r.contains(p) }?.key
+        fun find(f: (Spot) -> Boolean) = spots.find(p, f)
         if (todayOpen) return find { it is Spot.InToday }
         folder?.let { id -> return find { it is Spot.InFolder && it.folder == id } }
         return find { it is Spot.InDock || it is Spot.Recent || it is Spot.LibraryButton } ?: if (onLibrary) find { it is Spot.InLibrary } else find { it is Spot.OnPage }
@@ -242,6 +294,7 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
         if (next == drop) return
         drop = next; dwell?.cancel()
         if (next is Drop.Into) { preview = null; haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); return }
+        if (next is Drop.Dock) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
         // Others make room only when the finger rests, so the page does not churn on the way past.
         dwell = scope.launch { kotlinx.coroutines.delay(180); preview = next?.let { result(d, it) } }
     }
@@ -312,23 +365,23 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
         val spot = when (t) {
             is Drop.Dock -> Spot.InDock(app!!)
             is Drop.Cell -> Spot.OnPage(if (d.from is Spot.InLibrary) l.items.values.firstOrNull { it is AppItem && it.app == app }?.id ?: id else id)
-            is Drop.Into -> null
+            is Drop.Into -> Spot.Inside
             else -> d.from
         }
         val end = when (t) {
             is Drop.Cell -> l.positions(side)[(spot as Spot.OnPage).id]?.let { p -> if (d.item is WidgetItem) l.span(spot.id, side).let { geo.widgetRect(p, it.first, it.second) } else geo.iconRect(p) }
-            is Drop.Into -> l.positions(side)[t.id]?.let(geo::iconRect)
+            is Drop.Into -> l.positions(side)[t.id]?.let { p -> if (d.item is WidgetItem) l.span(t.id, side).let { geo.widgetRect(p, it.first, it.second) } else geo.iconRect(p) }
+                ?.let { Rect(it.center - Offset(d.start.width / 2, d.start.height / 2), d.start.size) }
             is Drop.Dock, is Drop.Slot -> null
             else -> d.start
         }
         val was = d.topLeft
         drag = null; drop = null; preview = null
-        val from = spot ?: return // it went into a folder, whose own picture now shows it
-        landing = from to d
+        landing = spot to d
         scope.launch {
             landingAt.snapTo(was)
             if (end == null) repeat(2) { withFrameNanos {} }
-            val to = (end ?: spots[from])?.topLeft
+            val to = (end ?: spots[spot])?.topLeft
             if (to != null) landingAt.animateTo(to, lively(0.3f))
             if (landing?.second === d) landing = null
         }

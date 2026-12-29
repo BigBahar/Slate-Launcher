@@ -49,24 +49,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 0 to 1 while [open], and keeps the last content on screen while it leaves. */
-@Composable private fun <T : Any> Stay(value: T?, draw: @Composable (T, () -> Float) -> Unit) {
+@Composable private fun <T : Any> Stay(value: T?, springy: Boolean = false, draw: @Composable (T, () -> Float) -> Unit) {
     var last by remember { mutableStateOf(value) }
     val p = remember { Animatable(0f) }
-    LaunchedEffect(value) { if (value != null) { last = value; p.animateTo(1f, calm(0.32f)) } else { p.animateTo(0f, calm(0.22f)); last = null } }
+    LaunchedEffect(value) { if (value != null) { last = value; p.animateTo(1f, if (springy && Motion.on) spring(0.78f, 260f) else calm(0.32f)) } else { p.animateTo(0f, calm(0.22f)); last = null } }
     (value ?: last)?.let { draw(it) { p.value } }
 }
 
 private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Boolean) = graphicsLayer {
     val v = p(); alpha = (v * 1.4f).coerceIn(0f, 1f)
     if (motion) {
-        val r = to(); val k = 0.35f + 0.65f * v; scaleX = k; scaleY = k
+        val r = to(); val k = 0.12f + 0.88f * v; scaleX = k; scaleY = k
         if (r.width > 0) transformOrigin = TransformOrigin(((from.center.x - r.left) / r.width).coerceIn(-0.5f, 1.5f), ((from.center.y - r.top) / r.height).coerceIn(-0.5f, 1.5f))
     }
 }
 
 // --- folders ---
 
-@Composable fun FolderPanel(st: HomeState, geo: Geo) = Stay(st.folder) { id, p ->
+@Composable fun FolderPanel(st: HomeState, geo: Geo) = Stay(st.folder, true) { id, p ->
     val f = Home.layout.items[id] as? FolderItem
     LaunchedEffect(f == null) { if (f == null && st.folder == id) st.folder = null }
     if (f == null) return@Stay
@@ -93,7 +93,7 @@ private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Bo
 
 // --- hold menu ---
 
-@Composable fun MenuPanel(st: HomeState, geo: Geo) = Stay(st.menu) { (s, r), p ->
+@Composable fun MenuPanel(st: HomeState, geo: Geo) = Stay(st.menu, true) { (s, r), p ->
     val c = LocalContext.current; val d = LocalDensity.current; val app = s.app?.let { Home.apps[it] }
     val folder = (s as? Spot.OnPage)?.let { Home.layout.items[it.id] as? FolderItem }
     val widget = st.widgetOf(s)
@@ -103,7 +103,7 @@ private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Bo
     // absolute places are measured from the left, in right-to-left languages too
     Box(Modifier.fillMaxSize().then(if (st.menu != null) Modifier.catchTaps { st.menu = null } else Modifier), AbsoluteAlignment.TopLeft) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Box(Modifier.offset { IntOffset(r.left.toInt(), r.top.toInt()) }.graphicsLayer { alpha = p(); val k = 1 + 0.06f * p(); scaleX = k; scaleY = k }) {
+            Box(Modifier.offset { IntOffset(r.left.toInt(), r.top.toInt()) }.graphicsLayer { alpha = p().coerceIn(0f, 1f); val k = 1 + 0.12f * p(); scaleX = k; scaleY = k }) {
                 val size = with(d) { r.width.toDp() }
                 if (widget != null) WidgetFace(st.front(widget), size, with(d) { r.height.toDp() }, still = true) else if (folder != null) FolderPicture(folder, size) else s.app?.let { AppPicture(it, size) }
             }
@@ -120,7 +120,7 @@ private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Bo
             }) {
                 CompositionLocalProvider(LocalLayoutDirection provides rtl) {
                     Column(Modifier.width(290.dp).onGloballyPositioned { height = it.size.height.toFloat() }.graphicsLayer {
-                        val v = p(); alpha = v; val k = 0.7f + 0.3f * v; scaleX = k; scaleY = k; transformOrigin = TransformOrigin(if (r.center.x < geo.screen.width / 2) 0.1f else 0.9f, if (r.center.y < geo.screen.height / 2) 0f else 1f)
+                        val v = p(); alpha = (v * 1.6f).coerceIn(0f, 1f); val k = 0.25f + 0.75f * v; scaleX = k; scaleY = k; transformOrigin = TransformOrigin(if (r.center.x < geo.screen.width / 2) 0.1f else 0.9f, if (r.center.y < geo.screen.height / 2) 0f else 1f)
                     }.glass(26.dp).catchTaps().padding(6.dp)) {
                         for ((sc, pic) in shortcuts) MenuRow(Find.name(sc), null, leading = { if (pic != null) Image(pic, null, Modifier.size(24.dp).clip(CircleShape)) else Spacer(Modifier.size(24.dp)) }) { done { Find.start(sc); app?.let { Home.opened(it.key) } } }
                         if (shortcuts.isNotEmpty()) Rule()
@@ -129,14 +129,14 @@ private fun Modifier.grow(p: () -> Float, from: Rect, to: () -> Rect, motion: Bo
                         if (s !is Spot.InToday) MenuRow("Edit Home Screen", Sign.HOME) { done { st.editing = true } }
                         if (app != null) MenuRow("App Info", Sign.INFO) { done { Find.info(app) } }
                         when (s) {
-                            is Spot.OnPage -> MenuRow(if (folder != null) "Remove Folder" else if (widget != null) (if (widget.widgets.size > 1) "Remove Stack" else "Remove Widget") else "Remove from Home Screen", Sign.MINUS) { done { Home.edit { it.remove(s.id) } } }
+                            is Spot.OnPage -> MenuRow(if (folder != null) "Remove Folder" else if (widget != null) (if (widget.widgets.size > 1) "Remove Stack" else "Remove Widget") else "Remove from Home Screen", Sign.MINUS) { done { st.away(s.id) { it.remove(s.id) } } }
                             is Spot.InToday -> {
                                 val i = Home.layout.today.indexOfFirst { it.id == s.id }
                                 if (i > 0) MenuRow("Move Up", Sign.UP) { done { Home.edit { it.moveToday(s.id, i - 1) } } }
                                 if (i in 0 until Home.layout.today.lastIndex) MenuRow("Move Down", Sign.LOWER) { done { Home.edit { it.moveToday(s.id, i + 1) } } }
                                 MenuRow(if ((widget?.widgets?.size ?: 0) > 1) "Remove Stack" else "Remove Widget", Sign.MINUS) { done { Home.edit { it.remove(s.id) } } }
                             }
-                            is Spot.InDock -> MenuRow("Remove from Dock", Sign.MINUS) { done { Home.edit { it.undock(s.app) } } }
+                            is Spot.InDock -> MenuRow("Remove from Dock", Sign.MINUS) { done { st.away("dock ${s.app}") { it.undock(s.app) } } }
                             is Spot.InFolder -> MenuRow("Remove from Folder", Sign.MINUS) { done { Home.edit { l -> l.setFolder(s.folder, (l.items[s.folder] as FolderItem).apps - s.app) } } }
                             is Spot.InLibrary, is Spot.Recent -> if (!Home.layout.hasApp(s.app!!)) MenuRow("Add to Home Screen", Sign.PLUS) { done { Home.edit { it.addApp(s.app!!) } } }
                             else -> {}
@@ -345,7 +345,7 @@ private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getS
 
 @Composable private fun SettingsList(st: HomeState, activity: HomeActivity) {
     returns() // the default home may have changed meanwhile
-    val s = Home.settings; val u = Updater.state; val scope = rememberCoroutineScope(); var note by remember { mutableStateOf<String?>(null) }
+    val s = Home.settings; val u = Updater.state; val scope = rememberCoroutineScope(); var note by remember { mutableStateOf<String?>(null) }; var rooted by remember { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) scope.launch { note = "Setting wallpaper…"; note = withContext(Dispatchers.IO) { runCatching { Wallpaper.set(uri) }.fold({ null }, { "That picture could not be opened" }) } } }
     Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
         if (!isHome(activity)) Panel { Words("Slate is not your home app yet", Modifier.padding(18.dp, 14.dp, 18.dp, 4.dp), weight = FontWeight.SemiBold); Words("Choose Slate so the Home gesture opens it.", Modifier.padding(horizontal = 18.dp), 14.sp, LocalInk.current.soft); PushButton("Choose home app", Modifier.padding(14.dp), true) { activity.startActivity(Intent(Android.ACTION_HOME_SETTINGS)) } }
@@ -361,10 +361,19 @@ private fun picture(s: ShortcutInfo): ImageBitmap? = runCatching { Home.app.getS
         Panel {
             SwitchRow("Recent apps in the Dock", null, s.dockRecents) { v -> Home.change { it.copy(dockRecents = v) } }
             SwitchRow("App Library in the Dock", null, s.dockLibrary) { v -> Home.change { it.copy(dockLibrary = v) } }
-            if (SystemLayer.now != null) SwitchRow("Dock inside other apps", "Swipe up from just above the bottom edge", s.appDock) { v -> Home.change { it.copy(appDock = v) } }
-            else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 18.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Words("Dock inside other apps"); Words("Turn on Slate over other apps under Installed apps. If it is grey: App info, the menu at the top, Allow restricted settings", size = 13.sp, color = LocalInk.current.soft) }
-                PushButton("Allow") { activity.startActivity(Intent(Android.ACTION_ACCESSIBILITY_SETTINGS)) }
+            if (SystemLayer.now != null) {
+                SwitchRow("Dock inside other apps", "Swipe up from just above the bottom edge", s.appDock) { v -> Home.change { it.copy(appDock = v) } }
+                SwitchRow("Control Center", "Swipe down from the top right corner", s.controlCenter) { v -> Home.change { it.copy(controlCenter = v) } }
+                if (s.controlCenter) SwitchRow("Slate’s status bar", "Time, date, Wi-Fi and battery on the home screen. Swipe down from it for notifications", s.statusBar) { v -> Home.change { it.copy(statusBar = v) } }
+            } else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 18.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Words("Control Center, and the Dock inside other apps"); Words("Turn on Slate over other apps under Installed apps. If it is grey: App info, the menu at the top, Allow restricted settings", size = 13.sp, color = LocalInk.current.soft) }
+                PushButton("Allow") { scope.launch { if (!s.root || !withContext(Dispatchers.IO) { Root.allowLayer() }) activity.startActivity(Intent(Android.ACTION_ACCESSIBILITY_SETTINGS)) } }
+            }
+            SwitchRow("Use root", rooted ?: "Control Center can then switch Wi-Fi, Bluetooth, flight mode and dark mode itself", s.root) { v ->
+                if (!v) { rooted = null; Home.change { it.copy(root = false) } } else scope.launch {
+                    rooted = "Asking for root…"; val ok = withContext(Dispatchers.IO) { Root.run(":") }
+                    rooted = if (ok) null else "No root. Allow Slate in the KernelSU, Magisk or APatch app, then try again"; Home.change { it.copy(root = ok) }
+                }
             }
             if (Badges.allowed) SwitchRow("Notification counts on icons", null, s.badges) { v -> Home.change { it.copy(badges = v) } }
             else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 18.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {

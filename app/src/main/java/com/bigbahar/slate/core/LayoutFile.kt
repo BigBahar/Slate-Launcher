@@ -29,6 +29,6 @@ class LayoutFile(private val dir: File) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
         fun encode(l: Layout) = json.encodeToString(Layout.serializer(), l)
-        fun decode(s: String): Layout = json.decodeFromString(Layout.serializer(), s).also { l -> l.problem()?.let { throw IllegalArgumentException(it) } }
+        fun decode(s: String): Layout = json.decodeFromString(Layout.serializer(), s).withoutSmallFolders().also { l -> l.problem()?.let { throw IllegalArgumentException(it) } }
     }
 }

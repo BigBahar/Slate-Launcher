@@ -68,7 +68,7 @@ data class Layout(
     // --- adding and removing ---
 
     /** An app is in one place at a time, so adding it takes it from wherever it was. */
-    fun addApp(app: String, side: Side = Side.LAND, at: Pos? = null) = add({ AppItem(it, app) }, side, at).removeApp(app, "i$nextId")
+    fun addApp(app: String, side: Side = Side.LAND, at: Pos? = null) = removeApp(app).add({ AppItem(it, app) }, side, at)
 
     fun addWidget(size: Size, kind: String, androidId: Int = 0, side: Side = Side.LAND, at: Pos? = null, from: Int? = null) =
         add({ WidgetItem(it, size, listOf(WidgetRef("$it.1", kind, androidId))) }, side, at, from)
@@ -77,11 +77,14 @@ data class Layout(
     private fun add(make: (String) -> Item, side: Side, at: Pos?, from: Int? = null): Layout {
         val id = "i$nextId"
         var l = copy(items = items + (id to make(id)), nextId = nextId + 1)
-        for (s in Side.entries) l = l.settle(s, listOf(id), if (s == side && at != null) at.page.coerceIn(0, pages(s)) else if (s == side && from in visiblePages(s)) from!! else visiblePages(s).first())
+        for (s in Side.entries) if (s != side || at == null) l = l.settle(s, listOf(id), if (s == side && from in visiblePages(s)) from!! else visiblePages(s).first())
         return if (at != null) l.move(id, side, at) else l
     }
 
-    fun remove(id: String) = copy(items = items - id, land = land - id, port = port - id, today = today.filter { it.id != id }).tidy()
+    fun remove(id: String): Layout {
+        if (id !in items) return copy(today = today.filter { it.id != id })
+        return Side.entries.fold(this) { l, s -> l.leave(id, s) }.copy(items = items - id).tidy()
+    }
 
     /** The app leaves the Dock, every page and every folder, except for the item [keep]. */
     fun removeApp(app: String, keep: String? = null): Layout {
@@ -102,10 +105,49 @@ data class Layout(
         require(id in items) { "No item $id" }
         val (w, h) = span(id, side)
         val p = Pos(to.page.coerceIn(0, pages(side)), to.x.coerceIn(0, side.cols - w), to.y.coerceIn(0, side.rows - h))
-        val pos = positions(side)
+        val left = if (id !in positions(side)) this else if (w * h > 1 && positions(side).getValue(id).page == p.page) with(side, positions(side) - id) else leave(id, side)
+        val pos = left.positions(side)
+        if (w * h == 1) left.push(id, side, p)?.let { return it.tidy() }
         val inWay = pos.filter { (o, q) -> o != id && q.page == p.page && overlap(p, w, h, q, span(o, side)) }.keys
         val order = inWay.sortedWith(compareBy({ -span(it, side).let { s -> s.first * s.second } }, { pos.getValue(it).y }, { pos.getValue(it).x }))
-        return with(side, pos - inWay + (id to p)).settle(side, order, p.page, pos).tidy()
+        return left.with(side, pos - inWay + (id to p)).settle(side, order, p.page, pos).tidy()
+    }
+
+    /** The cells of a page that no widget covers, in reading order. Apps flow through these. */
+    private fun flow(side: Side, page: Int): List<Pos> {
+        val wide = positions(side).filter { (id, p) -> p.page == page && span(id, side) != 1 to 1 }
+        return (0 until side.rows).flatMap { y -> (0 until side.cols).map { x -> Pos(page, x, y) } }.filter { c -> wide.none { (o, q) -> overlap(c, 1, 1, q, span(o, side)) } }
+    }
+
+    /** Takes an item off its page. The apps after it move up to close the gap, as far as the next empty cell, which someone left there on purpose. */
+    private fun leave(id: String, side: Side): Layout {
+        val p = positions(side)[id] ?: return this; val (w, h) = span(id, side); val l = with(side, positions(side) - id)
+        val cells = l.flow(side, p.page); val pos = l.positions(side).toMutableMap(); val at = pos.entries.filter { it.value.page == p.page }.associate { it.value to it.key }.toMutableMap()
+        for (gap in cells.indices.reversed().filter { overlap(cells[it], 1, 1, p, w to h) }) {
+            var i = gap
+            while (i + 1 < cells.size) { val next = at.remove(cells[i + 1]) ?: break; pos[next] = cells[i]; at[cells[i]] = next; i++ }
+        }
+        return l.with(side, pos)
+    }
+
+    /** Puts a one-cell item at [to]; the apps from there on move along to the next empty cell. Null when a widget is there. */
+    private fun push(id: String, side: Side, to: Pos): Layout? {
+        val cells = flow(side, to.page); val from = cells.indexOf(to); if (from < 0) return null
+        val pos = positions(side).toMutableMap(); val at = pos.entries.associate { it.value to it.key }
+        val after = (from until cells.size).firstOrNull { cells[it] !in at }; val before = (0 until from).lastOrNull { cells[it] !in at }
+        var over: String? = null
+        if (after != null) for (i in from until after) pos[at.getValue(cells[i])] = cells[i + 1]
+        else if (before != null) for (i in before + 1..from) pos[at.getValue(cells[i])] = cells[i - 1]
+        else { for (i in from until cells.lastIndex) pos[at.getValue(cells[i])] = cells[i + 1]; over = at.getValue(cells.last()) }
+        pos[id] = to
+        return if (over == null) with(side, pos) else with(side, pos - over).settle(side, listOf(over), to.page)
+    }
+
+    /** Moves every app up so that no empty cell is left between them. */
+    fun closeGaps(side: Side): Layout {
+        val pos = positions(side).toMutableMap()
+        for (page in 0 until pages(side)) { val cells = flow(side, page); cells.mapNotNull { c -> pos.entries.firstOrNull { it.value == c && span(it.key, side) == 1 to 1 }?.key }.forEachIndexed { i, id -> pos[id] = cells[i] } }
+        return with(side, pos)
     }
 
     /** Gives each of [ids] a free place, starting from [page], nearest to where it was in [before]. */
@@ -189,8 +231,12 @@ data class Layout(
     fun setFolder(folder: String, apps: List<String>): Layout {
         if (items[folder] !is FolderItem) return this
         val a = apps.distinct()
-        return if (a.isEmpty()) remove(folder) else copy(items = items + (folder to (items[folder] as FolderItem).copy(apps = a)))
+        // A folder with one app is that app again, in the same place.
+        return if (a.isEmpty()) remove(folder) else if (a.size == 1) copy(items = items + (folder to AppItem(folder, a[0]))) else copy(items = items + (folder to (items[folder] as FolderItem).copy(apps = a)))
     }
+
+    /** Folders with one app, which older versions left behind, become that app. */
+    fun withoutSmallFolders() = items.values.filterIsInstance<FolderItem>().fold(this) { l, f -> if (f.apps.size > 1) l else l.setFolder(f.id, f.apps) }
 
     /** Drags an app out of a folder to a cell. */
     fun outOfFolder(folder: String, app: String, side: Side, to: Pos): Layout {
