@@ -1,5 +1,6 @@
 package com.bigbahar.slate
 
+import com.bigbahar.slate.ui.go
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -178,6 +179,20 @@ class Ctl : BroadcastReceiver() {
                 }
                 r.put("allowed", l != null).put("on", Home.settings.appDock).put("open", l?.dockOpen == true)
             }
+            "lock-screen" -> main {
+                when (s("do")) {
+                    "show" -> { checkNotNull(SystemLayer.now) { "Slate may not do that yet. Run: slatectl allow layer" }; check(LockActivity.show(c)) { "Slate’s lock screen shows only while the setting lockScreen is on, Slate is the home app, and no app is pinned and no call is going on" } }
+                    "hide" -> LockActivity.now?.open {}
+                }
+                r.put("allowed", SystemLayer.now != null).put("on", Home.settings.lockScreen).put("open", LockActivity.visible).put("locked", c.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked)
+            }
+            "contact" -> { check(c.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == 0) { "Slate may not read contacts. Run: slatectl allow contacts" }
+                val (n, u) = Find.contacts(c, s("name")).firstOrNull() ?: throw IllegalArgumentException("No contact matches ${s("name")}"); main { c.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; r.put("name", n) }
+            "notes" -> main {
+                val n = Badges.notes; val i = a.optInt("open", -1)
+                r.put("allowed", Badges.allowed).put("on", Home.settings.lockScreen).put("notes", JSONArray(n.map { JSONObject().put("name", it.name).put("title", if (it.private) "" else it.title).put("text", if (it.private) "" else it.text).put("time", it.time) }))
+                if (i >= 0) { val x = requireNotNull(n.getOrNull(i)) { "There is no notification $i" }; LockActivity.now?.takeIf { LockActivity.visible }?.open { x.go() } ?: x.go() }
+            }
             "badges" -> main { r.put("allowed", Badges.allowed).put("counts", JSONObject(Badges.counts as Map<*, *>)) }
             "app-info" -> main { check(Find.info(Home.apps.getValue(app()))) { "It could not be opened" } }
             "uninstall" -> main { val x = Home.apps.getValue(app()); check(Find.canUninstall(x)) { "${x.label} came with the tablet and cannot be uninstalled" }; c.startActivity(Find.uninstall(x)) }
@@ -187,7 +202,7 @@ class Ctl : BroadcastReceiver() {
             "update-url" -> { Updater.url = a.optString("url"); r.put("updateUrl", Updater.url) }
             "backup" -> main { r.put("backup", JSONObject().put("layout", JSONObject(LayoutFile.encode(Home.layout))).put("settings", JSONObject(Home.settingsJson()))) }
             "restore" -> {
-                val b = a.getJSONObject("backup"); val l = LayoutFile.decode(b.getJSONObject("layout").toString()); val s = Home.settingsFrom(b.getJSONObject("settings").toString())
+                val b = a.getJSONObject("backup"); val l = LayoutFile.decode(b.getJSONObject("layout").toString()); val s = Home.settingsFrom(b.getJSONObject("settings").toString()).let { if (it.root && !Root.run(":")) it.copy(root = false) else it }
                 main { edit { l }; Home.prune(); Home.change { s } }
             }
             else -> throw IllegalArgumentException("Unknown command $cmd")

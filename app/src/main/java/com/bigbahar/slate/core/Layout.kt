@@ -7,9 +7,9 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class Pos(val page: Int, val x: Int, val y: Int)
 
-enum class Side(val cols: Int, val rows: Int) { LAND(6, 5), PORT(5, 6) }
+enum class Side(val cols: Int, val rows: Int) { LAND(6, 4), PORT(4, 6) }
 
-enum class Size(val w: Int, val h: Int) { S(2, 2), M(4, 2), L(4, 4), XL(6, 4) }
+enum class Size(val w: Int, val h: Int) { S(1, 1), M(2, 1), L(2, 2), XL(4, 2) }
 
 @Serializable
 data class WidgetRef(val id: String, val kind: String, val androidId: Int = 0)
@@ -28,7 +28,7 @@ data class FolderItem(override val id: String, val name: String, val apps: List<
 data class WidgetItem(override val id: String, val size: Size, val widgets: List<WidgetRef>) : Item
 
 /**
- * The home screen. Items are shared by both orientations; each orientation keeps its own positions, because 6x5 and 5x6 cannot
+ * The home screen. Items are shared by both orientations; each orientation keeps its own positions, because 6x4 and 4x6 cannot
  * hold the same arrangement. Every function returns a new, valid layout: no overlap, nothing lost, nothing outside the grid.
  */
 @Serializable
@@ -42,6 +42,8 @@ data class Layout(
     val portHidden: Set<Int> = emptySet(),
     /** The widgets in Today View, from top to bottom. */
     val today: List<WidgetItem> = emptyList(),
+    /** Says which cells the positions count. Files of Slate 0.3 and older do not have it; see [fromOldGrid]. */
+    val grid: String = "6x4",
 ) {
     fun hidden(side: Side) = if (side == Side.LAND) landHidden else portHidden
     fun visiblePages(side: Side) = (0 until pages(side)) - hidden(side)
@@ -280,7 +282,7 @@ data class Layout(
     val widgets get() = items.values.filterIsInstance<WidgetItem>() + today
     private fun put(w: WidgetItem) = if (w.id in items) copy(items = items + (w.id to w)) else copy(today = today.map { if (it.id == w.id) w else it })
 
-    /** Today View is four cells wide, so the widest size does not fit there. */
+    /** Today View is two cells wide, so the widest size does not fit there. */
     fun addToday(size: Size, kind: String, androidId: Int = 0): Layout {
         val id = "i$nextId"
         return copy(today = today + WidgetItem(id, if (size == Size.XL) Size.L else size, listOf(WidgetRef("$id.1", kind, androidId))), nextId = nextId + 1)
@@ -294,6 +296,24 @@ data class Layout(
     /** Gives a widget another Android widget id, after it had to be connected again. */
     fun rebind(widget: String, androidId: Int): Layout =
         widgets.filter { i -> i.widgets.any { it.id == widget } }.fold(this) { l, i -> l.put(i.copy(widgets = i.widgets.map { if (it.id == widget) it.copy(androidId = androidId) else it })) }
+
+    /**
+     * Slate 0.3 and older had 6x5 and 5x6 cells, and widgets covered twice as many of them. Each old page starts a new one, in the
+     * same order; what no longer fits goes to a page right after it.
+     */
+    fun fromOldGrid(): Layout = Side.entries.fold(copy(land = emptyMap(), port = emptyMap(), landHidden = emptySet(), portHidden = emptySet(), grid = "6x4")) { start, s ->
+        var l = start; var first = 0; val hide = HashSet<Int>()
+        for (page in 0 until pages(s)) {
+            val old = positions(s).filterValues { it.page == page }; if (old.isEmpty()) continue
+            val ids = old.keys.sortedWith(compareBy({ old.getValue(it).y }, { old.getValue(it).x }))
+            // Gaps someone left between apps stay. Around widgets, which are smaller now, everything moves up instead.
+            val stay = if (s == Side.LAND && ids.none { items[it] is WidgetItem }) old.filterValues { it.y < s.rows && it.x < s.cols } else emptyMap()
+            l = l.with(s, l.positions(s) + stay.mapValues { it.value.copy(page = first) }).settle(s, ids - stay.keys, first)
+            val next = l.pages(s); if (page in hidden(s)) hide += first until next
+            first = next
+        }
+        l.withHidden(s, hide)
+    }
 
     /** What is wrong with this layout, or null. Checked on everything read from a file or the command line. */
     fun problem(): String? {

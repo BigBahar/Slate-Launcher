@@ -21,6 +21,7 @@ import com.bigbahar.slate.core.*
 import com.bigbahar.slate.core.Layout as Desk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -62,6 +63,11 @@ class Spots {
     operator fun set(s: Spot, c: LayoutCoordinates) { at[s] = c }
     operator fun get(s: Spot): Rect? = at[s]?.takeIf { it.isAttached }?.boundsInRoot()
     fun remove(s: Spot) { at.remove(s) }
+    /** Places that are not touched through here, only grown out of. */
+    private val marks = HashMap<String, LayoutCoordinates>()
+    fun mark(name: String, c: LayoutCoordinates) { marks[name] = c }
+    fun forget(name: String) { marks.remove(name) }
+    fun find(name: String): Rect? = marks[name]?.takeIf { it.isAttached }?.boundsInRoot()
     fun find(p: Offset, f: (Spot) -> Boolean) = at.keys.firstOrNull { f(it) && get(it)?.contains(p) == true }
 }
 
@@ -69,23 +75,26 @@ class Spots {
 class Geo(val screen: Size, val density: Float, val top: Float, val bottom: Float, val rtl: Boolean, val large: Boolean) {
     val side = if (screen.width >= screen.height) Side.LAND else Side.PORT
     private fun dp(v: Float) = v * density
-    val dockHeight = dp(96f)
-    val dockTop = screen.height - bottom - dp(14f) - dockHeight
-    val dotsTop = dockTop - dp(34f)
-    private val marginX = if (side == Side.LAND) screen.width * 0.055f else screen.width * 0.05f
-    val grid = Rect(marginX, top + dp(30f), screen.width - marginX, dotsTop - dp(4f))
+    val dockHeight = dp(104f)
+    val dockTop = screen.height - (if (bottom > dp(36f)) bottom + dp(6f) else maxOf(bottom, dp(8f))) - dockHeight
+    /** The row of dots is 26 high; its middle is 24 above the Dock. */
+    val dotsTop = dockTop - dp(37f)
+    private val marginX = if (side == Side.LAND) screen.width * 0.094f else screen.width * 0.055f
+    val grid = Rect(marginX, maxOf(top, dp(26f)) + dp(6f), screen.width - marginX, dotsTop + dp(2f))
     val cell = Size(grid.width / side.cols, grid.height / side.rows)
-    val icon = if (large) minOf(cell.width * 0.66f, cell.height * 0.80f, dp(98f)) else minOf(cell.width * 0.60f, (cell.height - dp(24f)) * 0.90f, dp(76f))
+    val icon = if (large) minOf(cell.width * 0.66f, cell.height * 0.80f, dp(84f)) else minOf(cell.width * 0.60f, (cell.height - dp(24f)) * 0.72f, dp(68f))
+    /** The side of a small widget, which is a square in the middle of its cell. */
+    private val square = minOf(cell.width - dp(28f), cell.height - dp(20f))
 
     fun rect(p: Pos, w: Int, h: Int): Rect {
         val x = if (rtl) side.cols - p.x - w else p.x
         return Rect(Offset(grid.left + x * cell.width, grid.top + p.y * cell.height), Size(w * cell.width, h * cell.height))
     }
-    /** A widget reaches from the edge of its first icon to the edge of its last one. */
-    fun widgetRect(p: Pos, w: Int, h: Int): Rect = rect(p, w, h).let { Rect(it.left + (cell.width - icon) / 2, it.top + iconTop, it.right - (cell.width - icon) / 2, it.bottom - iconTop) }
+    fun widgetRect(p: Pos, w: Int, h: Int): Rect = rect(p, w, h).let { val x = (cell.width - square) / 2; val y = (cell.height - square) / 2; Rect(it.left + x, it.top + y, it.right - x, it.bottom - y) }
     /** The picture part of a one-cell item. */
     fun iconRect(p: Pos): Rect = rect(p, 1, 1).let { Rect(Offset(it.center.x - icon / 2, it.top + iconTop), Size(icon, icon)) }
-    val iconTop = if (large) (cell.height - icon) / 2 else (cell.height - icon - dp(24f)) / 2
+    /** The icon, not the icon with its name, is in the middle of the cell, on one line with the widgets beside it. */
+    val iconTop = if (large) (cell.height - icon) / 2 else minOf((cell.height - icon) / 2, cell.height - icon - dp(24f))
 
     fun cellAt(centre: Offset, w: Int, h: Int, page: Int): Pos {
         val x = ((centre.x - grid.left) / cell.width - (w - 1) / 2f).toInt().coerceIn(0, side.cols - w)
@@ -102,6 +111,9 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
 
     var editing by mutableStateOf(false)
     var folder by mutableStateOf<String?>(null)
+    /** The group of the App Library that is open. */
+    var group by mutableStateOf<String?>(null)
+    var editMenu by mutableStateOf(false)
     var renaming by mutableStateOf(false)
     var menu by mutableStateOf<Pair<Spot, Rect>?>(null)
     var sheet by mutableStateOf<Sheet?>(null)
@@ -125,6 +137,8 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
     var askCalendar: () -> Unit = {}
     var askPhotos: () -> Unit = {}
     var launch: (Spot, Rect) -> Unit = { _, _ -> }
+    /** Takes the keyboard away. */
+    var unfocus: () -> Unit = {}
     private var dwell: Job? = null
 
     val spots = Spots()
@@ -137,16 +151,33 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
     /** What is shrinking away: an item, or an app of the Dock. */
     var going by mutableStateOf<String?>(null)
 
-    fun stepBack(s: Spot, from: Rect) {
-        if (!Motion.on) return
+    /** The icon grows until it covers the screen, and only then [start] opens the app under it: no animation of Android's can be seen beside it. */
+    fun stepBack(s: Spot, from: Rect, start: () -> Boolean) {
+        if (!Motion.on || from.isEmpty) { start(); return }
+        if (opening != null) return
         val o = Opening(s, s.app!!, from); opening = o; depthJob?.cancel()
         depthJob = scope.launch {
-            launch { depth.animateTo(1f, calm(0.45f)) }
-            launch { o.at.animateTo(1f, calm(0.4f)) }
-            // It may not have opened, or opened beside Slate in split screen.
-            kotlinx.coroutines.delay(2000); if ((context as com.bigbahar.slate.HomeActivity).lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) comeBack(false)
+            launch { depth.animateTo(1f, calm(0.40f)) }
+            launch { o.at.animateTo(1f, calm(0.30f)) }
+            androidx.compose.runtime.snapshotFlow { o.at.value > 0.93f }.first { it }
+            if (!start()) return@launch comeBack(false)
+            // It may not have opened, or opened beside Slate in split screen. A slow app keeps Slate paused, not resumed.
+            kotlinx.coroutines.delay(2500); if ((context as com.bigbahar.slate.HomeActivity).lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) comeBack(false)
         }
     }
+
+    /** Where the icon of [key] is on the page that shows, for the window of a closing app to fly to. */
+    fun placeOf(key: String): android.graphics.RectF? = find(key)?.let { android.graphics.RectF(it.left, it.top, it.right, it.bottom) }
+    private fun find(key: String): Rect? {
+        fun seen(s: Spot) = spots[s]?.takeIf { it.center.x in 0f..geo.screen.width && it.center.y in 0f..geo.screen.height }
+        opening?.takeIf { it.app == key }?.let { o -> seen(o.spot)?.let { return it } }
+        folder?.let { f -> if ((Home.layout.items[f] as? FolderItem)?.apps?.contains(key) == true) return seen(Spot.InFolder(f, key)) }
+        val on = Home.layout.items.values.firstOrNull { it is AppItem && it.app == key || it is FolderItem && key in it.apps }?.id
+        return (if (folder == null && !onLibrary) on?.let { seen(Spot.OnPage(it)) } else null) ?: seen(Spot.InDock(key)) ?: seen(Spot.Recent(key))
+    }
+    /** Android moves the app's window to its icon itself, so Slate's own card stays away. */
+    fun received() { opening = null }
+
     fun comeBack(slept: Boolean) {
         depthJob?.cancel()
         depthJob = scope.launch {
@@ -169,8 +200,12 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
     /** A blank page is offered at the end while something is being dragged. */
     val slots get() = pages.map { it as Int? } + (if (drag != null && drag?.from !is Spot.Recent) listOf(Home.layout.pages(side)) else emptyList()) + null
     val pageNow get() = slots.getOrNull(pager.currentPage)
+    /** How far the App Library has come in: 0 is the last page, 1 the library. */
+    val library get() = (pager.currentPage + pager.currentPageOffsetFraction - (slots.lastIndex - 1)).coerceIn(0f, 1f)
+    /** Its search is in use. */
+    var finding by mutableStateOf(false)
     val onLibrary get() = pager.currentPage >= slots.lastIndex
-    val busy get() = menu != null || sheet != null || searching
+    val busy get() = menu != null || sheet != null || searching || editMenu || opening != null
 
     /** The item that must not be drawn on the page because it is under the finger or flying home. */
     fun lifted(s: Spot) = drag?.let { it.from == s || s is Spot.OnPage && s.id == liftedId(it) || s is Spot.InDock && s.app == it.from.app } == true || landing?.first == s || opening?.spot == s
@@ -180,11 +215,13 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
         fun find(f: (Spot) -> Boolean) = spots.find(p, f)
         if (todayOpen) return find { it is Spot.InToday }
         folder?.let { id -> return find { it is Spot.InFolder && it.folder == id } }
-        return find { it is Spot.InDock || it is Spot.Recent || it is Spot.LibraryButton } ?: if (onLibrary) find { it is Spot.InLibrary } else find { it is Spot.OnPage }
+        if (group != null) return find { it is Spot.InLibrary && it.group == "open $group" }
+        return find { it is Spot.InDock || it is Spot.Recent || it is Spot.LibraryButton } ?: if (onLibrary) find { it is Spot.InLibrary && (group == null || it.group == "open $group") } else find { it is Spot.OnPage }
     }
 
     fun closeAll(): Boolean {
-        val any = menu != null || sheet != null || searching || folder != null || editing || todayOpen
+        val any = menu != null || sheet != null || searching || folder != null || group != null || editing || todayOpen
+        unfocus(); editMenu = false; group = null; finding = false
         closeToday(); menu = null; sheet = null; folder = null; renaming = false; editing = false; closeSearch()
         return any
     }
@@ -192,18 +229,27 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
     /** Back closes one thing at a time. */
     fun back() {
         when {
+            editMenu -> editMenu = false
             menu != null -> menu = null
             sheet == Sheet.PICK_COLOUR -> sheet = Sheet.CUSTOMIZE
             sheet != null -> sheet = null
             searching -> closeSearch()
             todayOpen -> closeToday()
             folder != null -> { folder = null; renaming = false }
+            group != null -> group = null
+            finding -> finding = false
             editing -> editing = false
             pager.currentPage != 0 -> scope.launch { pager.animateScrollToPage(0) }
         }
     }
 
-    fun goHome() { if (!closeAll()) scope.launch { pager.animateScrollToPage(0) } }
+    private var homing: Job? = null
+    /** [from] another app Slate shows the page it was left on, as an iPad does; a second Home goes to the first page. */
+    fun goHome(from: Boolean = false) {
+        if (from) { unfocus(); menu = null; editMenu = false; editing = false; sheet = null; closeSearch(); return }
+        if (opening != null) return comeBack(false)
+        if (!closeAll()) homing = scope.launch { pager.animateScrollToPage(0) }
+    }
     fun goLibrary() { folder = null; scope.launch { pager.animateScrollToPage(slots.lastIndex) } }
     // --- Today View and widgets ---
 
@@ -213,7 +259,7 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
     fun openToday() { todayOpen = true; menu = null; editing = false; todayTo(1f, 0f) }
     fun closeToday() { if (todayOpen || today.value > 0f) { todayOpen = false; todayTo(0f, 0f) } }
     private fun todayTo(to: Float, speed: Float) { todayJob?.cancel(); todayJob = scope.launch { today.animateTo(to, calm(0.35f), speed) } }
-    private val reach get() = minOf(520 * geo.density, geo.screen.width)
+    private val reach get() = minOf(400 * geo.density, geo.screen.width)
     /** Follows the finger. [dx] is positive towards the open side. */
     fun moveToday(dx: Float) { todayJob?.cancel(); val to = ((todayAt ?: today.value) + dx / reach).coerceIn(0f, 1f); todayAt = to; todayJob = scope.launch { today.snapTo(to) } }
     fun settleToday(speed: Float) {
@@ -261,13 +307,14 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
             s == null && todayOpen -> closeToday()
             s?.app != null && !editing -> launch(s, spots[s] ?: Rect.Zero)
             s == null && folder != null -> { folder = null; renaming = false }
+            s == null && group != null -> group = null
             s == null && editing -> editing = false
         }
     }
 
     fun hold(s: Spot?) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        if (s == null) { if (!todayOpen && folder == null && !onLibrary) editing = true }
+        if (s == null) { if (!todayOpen && folder == null && group == null && !onLibrary) editing = true }
         else if (!editing && s != Spot.LibraryButton) menu = s to (spots[s] ?: Rect.Zero)
     }
 
@@ -281,7 +328,7 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
         haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
         val item = (s as? Spot.OnPage)?.let { Home.layout.items[it.id] }
         val from = if (s is Spot.InLibrary) pages.size - 1 else null
-        drag = Drag(s, item, r, finger - r.topLeft, finger); landing = null
+        drag = Drag(s, item, r, finger - r.topLeft, finger); landing = null; group = null
         editing = true
         if (from != null) scope.launch { pager.animateScrollToPage(from.coerceAtLeast(0)) }
     }
@@ -307,6 +354,8 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
             val near = list.filter { it != f.app }.minByOrNull { a -> spots[Spot.InFolder(f.folder, a)]?.let { (it.center - c).getDistanceSquared() } ?: Float.MAX_VALUE } ?: return null
             return Drop.Slot(list.indexOf(near))
         }
+        // shortcut: the Dock holds apps only, so a folder or widget let go over it returns to its place; an iPad takes folders too.
+        if (app == null && c.y > geo.dockTop - 10 * geo.density) return null
         if (app != null && c.y > geo.dockTop - 10 * geo.density) {
             val before = Home.layout.dock.filter { it != app }.count { a -> spots[Spot.InDock(a)]?.let { if (geo.rtl) it.center.x > c.x else it.center.x < c.x } == true }
             return Drop.Dock(before)
@@ -389,6 +438,8 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
 
     suspend fun PointerInputScope.gestures(hold: Long, slop: Float) = awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        // Home was pressed a moment ago: a swipe right after it starts from the first page, not from wherever the pages are by now.
+        if (homing?.isActive == true) { homing?.cancel(); scope.launch { pager.scrollToPage(0) } }
         // A button, or a page that is still moving, already took this touch.
         // An Android widget takes the first touch too, but holding it and pulling down past it still belong to the home screen.
         val spot = if (busy) return@awaitEachGesture else hit(down.position)
@@ -419,8 +470,7 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
                 hold(spot)
                 // The menu stays while the finger is still; moving on picks the icon up.
                 while (true) {
-                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                    c.consume()
+                    val c = held().firstOrNull { it.id == down.id } ?: break
                     if (!c.pressed) break
                     if (spot != null && spot !is Spot.LibraryButton && (c.position - down.position).getDistance() > slop * 1.5f) { lift(spot, down.position); if (drag != null) follow(down.id); break }
                 }
@@ -431,12 +481,15 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
 
     private enum class Act { TAP, DRAG, PULL, NOTHING }
 
+    /** The next touch event, kept from everything below. The pages must not be switched off meanwhile: they would miss the swipe that comes after. */
+    private suspend fun AwaitPointerEventScope.held() = awaitPointerEvent(PointerEventPass.Initial).changes.onEach { it.consume() }
+
     private suspend fun AwaitPointerEventScope.follow(id: PointerId) {
         var ok = false
         try {
             while (true) {
-                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == id } ?: break
-                c.consume(); carry(c.position)
+                val c = held().firstOrNull { it.id == id } ?: break
+                carry(c.position)
                 if (!c.pressed) { ok = true; break }
             }
         } finally { release(ok) }
@@ -446,8 +499,8 @@ class HomeState(private val scope: CoroutineScope, private val haptic: HapticFee
         val speed = VelocityTracker(); val reach = 150 * geo.density; var done = false
         try {
             while (true) {
-                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                speed.addPosition(c.uptimeMillis, c.position); c.consume()
+                val c = held().firstOrNull { it.id == down.id } ?: break
+                speed.addPosition(c.uptimeMillis, c.position)
                 val f = ((c.position.y - down.position.y - slop) / reach).coerceIn(0f, 1.15f)
                 scope.launch { pull.snapTo(f) }
                 if (!c.pressed) { val v = speed.calculateVelocity().y; done = v > 300 * geo.density / 2 || v > -200 && f > 0.45f; break }

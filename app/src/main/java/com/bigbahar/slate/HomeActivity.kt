@@ -6,12 +6,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.bigbahar.slate.ui.HomeScreen
 import com.bigbahar.slate.ui.SlateTheme
 
 class HomeActivity : ComponentActivity() {
     /** Set by the screen; the Home gesture calls it. */
-    var onHome: () -> Unit = {}
+    var onHome: (from: Boolean) -> Unit = {}
+    /** Where the icon of an app is on screen now. */
+    var placeOf: (String) -> android.graphics.RectF? = { null }
+    var onReceived: () -> Unit = {}
     /** Slate is on screen again after another app, or after the tablet slept. */
     var onBack: (slept: Boolean) -> Unit = {}
     private var away = false; private var slept = false
@@ -39,8 +45,26 @@ class HomeActivity : ComponentActivity() {
 
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
-        if (i.hasCategory(Intent.CATEGORY_HOME)) onHome()
+        if (!i.hasCategory(Intent.CATEGORY_HOME)) return
+        // Over the home screen, Home first puts away what Slate shows on top of it.
+        val shown = SystemLayer.now?.leave() == true
+        if (!visible) { onHome(true); receive(i) } else if (!shown) onHome(false)
     }
+
+    /**
+     * The Home swipe tells a home app which window is closing and asks where its icon is; Android then shrinks the window into it.
+     * The names are those of AOSP's launcher (GestureNavContract); Android has no public class for them.
+     */
+    private fun receive(i: Intent) = runCatching {
+        val x = i.getBundleExtra("gesture_nav_contract_v1") ?: return@runCatching
+        val c = x.getParcelable(Intent.EXTRA_COMPONENT_NAME, android.content.ComponentName::class.java) ?: return@runCatching
+        val u = x.getParcelable(Intent.EXTRA_USER, android.os.UserHandle::class.java) ?: return@runCatching
+        val back = x.getParcelable("android.intent.extra.REMOTE_CALLBACK", android.os.Message::class.java)?.takeIf { it.replyTo != null } ?: return@runCatching
+        val key = Home.keyOf(c, u).takeIf { it in Home.apps } ?: Home.apps.values.firstOrNull { it.meta.pkg == c.packageName && it.info.user == u }?.key ?: return@runCatching
+        val to = placeOf(key) ?: return@runCatching
+        back.replyTo.send(android.os.Message.obtain().apply { copyFrom(back); data = Bundle().apply { putParcelable("gesture_nav_contract_icon_position", to) } })
+        onReceived()
+    }.onFailure { android.util.Log.w("Slate", "closing window not received", it) }
 
     // A tablet that goes to sleep can pause Slate without stopping it.
     override fun onPause() { super.onPause(); if (!getSystemService(android.os.PowerManager::class.java).isInteractive) { away = true; slept = true } }
@@ -50,6 +74,8 @@ class HomeActivity : ComponentActivity() {
         const val ASK = 41
         @Volatile var visible = false; private set
         var now: HomeActivity? = null; private set
+        /** What to show once the home screen is in front, for [go]. */
+        var next by mutableStateOf<String?>(null)
     }
 
     private var checked = 0L

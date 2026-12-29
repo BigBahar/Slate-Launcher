@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drives the real app on a tablet emulator with real touches and checks the result through slatectl.
 
-  cli/e2e.py -s emulator-5590 [--shots DIR] [part ...]     parts: touch, find, look, sheets, widgets, today, rotate, over, center
+  cli/e2e.py -s emulator-5590 [--shots DIR] [part ...]     parts: touch, find, look, sheets, widgets, today, rotate, over, center, lock
 It restores the layout and settings it found.
 """
 import json, os, re, signal, subprocess, sys, time
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 argv = sys.argv[1:]
 SER = argv[argv.index("-s") + 1] if "-s" in argv else None
 SHOTS = argv[argv.index("--shots") + 1] if "--shots" in argv else None
-ALL = ["touch", "find", "look", "sheets", "widgets", "today", "rotate", "over", "center"]
+ALL = ["touch", "find", "look", "sheets", "widgets", "today", "rotate", "over", "center", "lock"]
 PARTS = [a for i, a in enumerate(argv) if not a.startswith("-") and (i == 0 or argv[i - 1] not in ("-s", "--shots"))] or ALL
 if set(PARTS) - set(ALL): sys.exit(f"no such part: {set(PARTS) - set(ALL)}")
 bad = 0
@@ -111,13 +111,14 @@ def part_touch():
     hold(pic(u, a)); m = ui(); shot("menu"); check("hold opens the menu", "Edit Home Screen" in m and "App Info" in m, list(m)[:20])
     adb("shell", "input", "keyevent", "BACK"); time.sleep(0.6); check("Back closes the menu", "App Info" not in ui())
 
+    animations(False); time.sleep(1)  # icons that wiggle forever can keep the screen from ever being read
     drag(p, (p[0] + cw * 4, p[1] + ch * 3))
     l = layout(); check("drag moves an app and keeps the gap", l["land"]["i1"] == {"page": 0, "x": 4, "y": 3}, l["land"]["i1"])
     m = ui(); shot("edit"); check("dragging starts edit mode", "Done" in m and f"Remove {b}" in m, list(m)[:20])
     back = (p[0] - cw * 2 // 5, p[1])  # beside the app that took the place: on top of it would make a folder
     drag((p[0] + cw * 4, p[1] + ch * 3), back); check("and it goes back", layout()["land"]["i1"] == {"page": 0, "x": 0, "y": 0}, layout()["land"]["i1"])
     if "Done" in m: tap(m["Done"])
-    check("Done ends edit mode", "Done" not in ui())
+    check("Done ends edit mode", "Done" not in ui()); animations(True); time.sleep(1)
 
     drag(pic(u, b), pic(u, a)); l = layout(); f = l["items"].get("i1", {})
     check("app on app makes a folder", f.get("type") == "folder" and f["apps"] == [keys[0], keys[1]], f)
@@ -140,7 +141,7 @@ def part_touch():
 def part_find():
     keys, names, u, a, b, c, p, cw, ch = start()
     swipe((W * 4 // 5, H // 2), (W // 5, H // 2)); m = ui(); shot("library")
-    check("swipe past the last page opens App Library", "A to Z" in m and "Suggestions" in m, list(m)[:20])
+    check("swipe past the last page opens App Library", "App Library" in m and "Suggestions" in m, list(m)[:20])
     home(); check("Home goes to the first page", b in ui())
     swipe((W // 2, H // 3), (W // 2, H * 2 // 3)); m = ui(); check("pull down opens search", "Suggestions" in m and "Edit" not in m, list(m)[:20])
     adb("shell", "input", "text", "12*7"); time.sleep(1.2); m = ui(); shot("search"); check("search works out a sum", "84" in m, list(m)[:20])
@@ -170,7 +171,7 @@ def part_sheets():
             check(f"Edit menu has {name}", name in m, list(m))
             for tone in ("dark", "light"):
                 ctl("settings", "set", "tone", tone)
-                tap(m[name]); time.sleep(0.6); s = ui(); shot(f"{sheet}-{tone}"); check(f"{name} opens ({tone})", "Close" in s, list(s))
+                tap(m[name]); time.sleep(0.6); s = ui(); shot(f"{sheet}-{tone}"); check(f"{name} opens ({tone})", ("Move page 1 later" in s or "Show page 1" in s) if sheet == "pages" else "Close" in s, list(s))
                 adb("shell", "input", "keyevent", "BACK"); time.sleep(0.5); tap(edit)
     finally:
         adb("shell", "settings", "put", "global", "animator_duration_scale", "1")
@@ -197,7 +198,7 @@ def part_widgets():
         check("the size changes", layout()["items"][clock]["size"] == "M", layout()["items"][clock]); tap(ui()["Small"]); home(); home()
 
         u = ui(); a = named(u, "Clock widget"); z = named(u, "Battery widget"); r = a[2]; cell = (r[2] - r[0]) * 2 // 3
-        drag(a, (a[0], a[1] + (r[3] - r[1]) + 20)); l = layout(); check("drag moves a widget", l["land"][clock]["y"] == 2, l["land"]); home(); home()
+        drag(a, (a[0], a[1] + (r[3] - r[1]) + 20)); l = layout(); check("drag moves a widget", l["land"][clock]["y"] == 1, l["land"]); home(); home()
         u = ui(); drag(named(u, "Clock widget"), named(u, "Battery widget"), rest=0.6); l = layout(); check("a widget dropped on another makes a stack", [w["kind"] for w in l["items"].get(bat, {}).get("widgets", [])] == ["battery", "clock"] or len(l["items"]) == 1, l["items"]); home(); home()
         u = ui(); s = next((k for k in u if "in a stack" in k), None); check("the stack says so", s is not None, list(u))
         if s:
@@ -208,7 +209,7 @@ def part_widgets():
         u = ui(); q = named(u, "Digital widget"); shot("android-widget"); check("another app's widget is on the page", q is not None, list(u))
         if q:
             hold(q); m = ui(); check("holding it opens the menu", "Edit Widget" in m, list(m)[:20]); adb("shell", "input", "keyevent", "BACK"); time.sleep(0.5)
-            drag(q, (q[0], q[1] + (q[2][3] - q[2][1]) + 20)); check("dragging moves it", layout()["land"][app]["y"] == 2, layout()["land"]); home(); home()
+            drag(q, (q[0], q[1] + (q[2][3] - q[2][1]) + 20)); check("dragging moves it", layout()["land"][app]["y"] == 1, layout()["land"]); home(); home()
             q = named(ui(), "Digital widget"); swipe((q[0], q[1] - 40), (q[0], q[1] + 220)); check("pulling down on it opens search", "Suggestions" in ui()); home(); home()
             tap(named(ui(), "Digital widget")); time.sleep(1); check("tapping it reaches its app", "deskclock" in top(), top()); home()
 
@@ -254,9 +255,9 @@ def part_rotate():
         at = {}
         for n in (1, 0):
             turn(n); time.sleep(2.5); home(); at[n] = ui()["App Library"]
-        tap(at[0]); check("the App Library button works before turning", "A to Z" in ui()); home()
+        tap(at[0]); check("the App Library button works before turning", "Suggestions" in ui()); home()
         for n, wait in ((1, 1), (0, 1), (1, 2), (0, 2)):
-            turn(n); time.sleep(wait); tap(at[n]); check(f"and {wait} s after turning to {'portrait' if n else 'landscape'}", "A to Z" in ui()); home()
+            turn(n); time.sleep(wait); tap(at[n]); check(f"and {wait} s after turning to {'portrait' if n else 'landscape'}", "Suggestions" in ui()); home()
     finally:
         turn(0)
 
@@ -270,7 +271,7 @@ def part_over():
         return r["open"]
     app = next(x["app"] for x in ctl("apps")["apps"] if x["label"] == "Settings")
     l = json.loads(EMPTY); l["dock"] = [app]; ctl("layout", "set", data=json.dumps(l))
-    for k, v in (("welcomed", "true"), ("appDock", "true"), ("dockRecents", "false"), ("dockLibrary", "false")): ctl("settings", "set", k, v)
+    for k, v in (("welcomed", "true"), ("appDock", "true"), ("dockRecents", "false"), ("dockLibrary", "false"), ("lockScreen", "false")): ctl("settings", "set", k, v)
     ctl("allow", "layer"); time.sleep(2)
     m = re.search(r"type=mandatorySystemGestures frame=\[0,(\d+)\]\[\d+,%d\]" % H, adb("shell", "dumpsys", "window", "displays")); bar = H - int(m[1]); dp = int(re.findall(r"density: (\d+)", adb("shell", "wm", "density"))[-1]) / 160
     try:
@@ -289,7 +290,7 @@ def part_over():
         adb("shell", "input", "swipe", str(H // 2), str(W - bar - 5), str(H // 2), str(W - bar - 200), "250"); time.sleep(0.9); check("it works after turning the tablet", shown()); adb("shell", "input", "keyevent", "BACK"); adb("shell", "settings put system user_rotation 0"); time.sleep(2.5)
         have = adb("shell", "pm", "list", "packages"); other = next((x for x in ("com.bigbahar.kiosklauncher", "com.google.android.apps.nexuslauncher", "com.android.launcher3") if x in have), None)
         if other:
-            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", other); time.sleep(1); pull(); check("not when another home app is in charge", not shown()); check("and its edges are free again", "Slate corner" not in adb("shell", "dumpsys window windows"))
+            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", other); adb("shell", "input", "keyevent", "HOME"); time.sleep(2); check("another home app finds the edges free before any touch", "Slate corner" not in adb("shell", "dumpsys window windows")); pull(); check("not when another home app is in charge", not shown()); check("and its edges are free again", "Slate corner" not in adb("shell", "dumpsys window windows"))
             adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", "com.bigbahar.slate"); time.sleep(1)
         else: print("skip another home app: none installed")
     finally:
@@ -313,12 +314,12 @@ def part_center():
         r = ctl("control-center")
         if not r["allowed"]: raise SystemExit("the layer is not running, so this check would prove nothing")
         return r["open"]
-    def cell(x, y, w=1, h=1): return int(W - (24 + 346 - x * 90 - (w * 90 - 14) / 2) * dp), int((94 + y * 90 + (h * 90 - 14) / 2) * dp)
+    def cell(x, y, w=1, h=1): return int(W - (40 + 305 - x * 79 - (w * 79 - 11) / 2) * dp), int((105 + y * 79 + (h * 79 - 11) / 2) * dp)
     def pull(far=420, ms=200): swipe((int(W - 60 * dp), 3), (int(W - 60 * dp), int(far * dp)), ms); time.sleep(0.4)
     def state(k): return next(c for c in ctl("controls")["controls"] if c["control"] == k)
     def arranged(): return ctl("controls")["arranged"].split(",")
     ctl("controls", "--set", "default")
-    for k, v in (("welcomed", "true"), ("controlCenter", "true"), ("statusBar", "true"), ("root", "false")): ctl("settings", "set", k, v)
+    for k, v in (("welcomed", "true"), ("controlCenter", "true"), ("statusBar", "true"), ("root", "false"), ("lockScreen", "false")): ctl("settings", "set", k, v)
     for x in ("layer", "brightness", "quiet"): ctl("allow", x)
     time.sleep(1.5)
     try:
@@ -328,15 +329,15 @@ def part_center():
         ctl("open", "Clock"); time.sleep(1.5); pull(); check("and inside an app", shown() and "deskclock" in top())
         adb("shell", "input", "keyevent", "BACK"); time.sleep(0.6); check("Back closes only Control Center", not shown() and "deskclock" in top())
         pull(); swipe((W // 3, H * 2 // 3), (W // 3, H // 5), 150); check("pushing it up closes it", not shown())
-        pull(); was = state("rotation")["on"]; tap(cell(1, 2)); time.sleep(0.6); check("a tap switches rotation lock", state("rotation")["on"] != was and shown()); tap(cell(1, 2))
+        pull(); was = state("rotation")["on"]; tap(cell(0, 2)); time.sleep(0.6); check("a tap switches rotation lock", state("rotation")["on"] != was and shown()); tap(cell(0, 2))
         was = state("quiet")["on"]; tap(cell(0, 3, 2)); time.sleep(0.8); check("a tap switches Do not disturb", state("quiet")["on"] != was); tap(cell(0, 3, 2)); time.sleep(0.5)
         for k, x in (("volume", 3), ("brightness", 2)):
             ctl("control", k, "30"); a = cell(x, 2, 1, 2); swipe(a, (a[0], int(a[1] - 60 * dp)), 400); v = state(k)["level"]; check(f"dragging the {k} slider raises it", v > 50 and shown(), v)
-        tap(cell(3, 4)); time.sleep(1.2); check("Timer opens and Control Center goes", "deskclock" in top() and not shown(), top())
-        home(); pull(); tap((int(W - 346 * dp), int(58 * dp))); time.sleep(0.5); shot("center-edit")
-        drag(cell(1, 5), cell(0, 0, 2), 0.6); check("dragging arranges the controls", arranged()[0].startswith("settings"), arranged())
+        tap(cell(2, 4)); time.sleep(1.2); check("Timer opens and Control Center goes", "deskclock" in top() and not shown(), top())
+        home(); pull(); tap((int(W - 321 * dp), int(42 * dp))); time.sleep(0.5); shot("center-edit")
+        drag(cell(0, 5), cell(0, 0, 2), 0.6); check("dragging arranges the controls", arranged()[0].startswith("settings"), arranged())
         n = len(arranged()); c = cell(0, 0); tap((int(c[0] - 34 * dp), int(c[1] - 34 * dp))); time.sleep(0.5); check("the minus sign removes one", len(arranged()) == n - 1 and not any(x.startswith("settings") for x in arranged()), arranged())
-        tap((int(W - 346 * dp), int(58 * dp))); adb("shell", "input", "keyevent", "BACK"); time.sleep(0.6); check("Back closes it after editing", not shown()); ctl("controls", "--set", "default")
+        tap((int(W - 321 * dp), int(42 * dp))); adb("shell", "input", "keyevent", "BACK"); time.sleep(0.6); check("Back closes it after editing", not shown()); ctl("controls", "--set", "default")
         r = ctl("control", "wifi", "off"); time.sleep(1); check("without root, Wi-Fi opens Android's page and says so", r["page"] and "root" in r["page"], r); home()
         swipe((W // 3, 3), (W // 3, H // 2)); check("swiping down from Slate's status bar opens the notifications", "NotificationShade" in adb("shell", "dumpsys window | grep mCurrentFocus")); adb("shell", "cmd", "statusbar", "collapse"); time.sleep(1.5)
         pull(); was = shown(); screen_off(); check("turning the screen off closes it", was and not shown()); adb("shell", "input", "keyevent", "WAKEUP"); time.sleep(1); adb("shell", "wm", "dismiss-keyguard"); time.sleep(0.5)
@@ -344,7 +345,7 @@ def part_center():
         swipe((int(H - 60 * dp), 3), (int(H - 60 * dp), int(420 * dp))); check("it works after turning the tablet", shown()); shot("center-port"); adb("shell", "input", "keyevent", "BACK"); adb("shell", "settings put system user_rotation 0"); time.sleep(2)
         have = adb("shell", "pm", "list", "packages"); other = next((x for x in ("com.bigbahar.kiosklauncher", "com.google.android.apps.nexuslauncher", "com.android.launcher3") if x in have), None)
         if other:
-            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", other); time.sleep(1); pull(); check("not when another home app is in charge", not shown()); check("and its edges are free again", "Slate corner" not in adb("shell", "dumpsys window windows"))
+            adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", other); adb("shell", "input", "keyevent", "HOME"); time.sleep(2); check("another home app finds the edges free before any touch", "Slate corner" not in adb("shell", "dumpsys window windows")); pull(); check("not when another home app is in charge", not shown()); check("and its edges are free again", "Slate corner" not in adb("shell", "dumpsys window windows"))
             adb("shell", "cmd", "statusbar", "collapse"); adb("shell", "cmd", "role", "add-role-holder", "android.app.role.HOME", "com.bigbahar.slate"); time.sleep(1)
         else: print("skip another home app: none installed")
     finally:
@@ -352,6 +353,39 @@ def part_center():
         for x in ("layer", "brightness", "quiet"): ctl("allow", x, "--remove")
 
 
+def part_lock():
+    """The lock screen, with a real PIN on the emulator. Never calls ui(), for the same reason as part_over."""
+    def state(): return ctl("lock-screen")
+    def locked(): return "isKeyguardShowing=true" in adb("shell", "dumpsys window | grep isKeyguardShowing")
+    def wake(): adb("shell", "input", "keyevent", "WAKEUP"); time.sleep(1.5)
+    def up(): swipe((W // 2, H * 3 // 4), (W // 2, H // 4), 200); time.sleep(0.8)
+    def sleep(): screen_off(); wake()
+    if "emulator" not in (SER or ""): raise SystemExit("this part sets a PIN, so it runs only on an emulator")
+    dp = int(re.findall(r"density: (\d+)", adb("shell", "wm", "density"))[-1]) / 160
+    for k, v in (("welcomed", "true"), ("lockScreen", "true"), ("lockPreviews", "false"), ("appDock", "true"), ("controlCenter", "true")): ctl("settings", "set", k, v)
+    ctl("allow", "layer"); ctl("allow", "badges")
+    adb("shell", "cmd notification post -t Shopping lockone 'Buy milk'; cmd notification post -t Bus locktwo 'Leaves at nine'")
+    adb("shell", "locksettings set-disabled false"); time.sleep(1.5)
+    try:
+        ctl("open", "Clock"); time.sleep(1.5); sleep(); s = state(); check("it covers Android's lock screen on waking", s["open"] and s["locked"], s); shot("lock")
+        adb("shell", "input", "keyevent", "BACK"); time.sleep(0.6); check("Back does not leave it", state()["open"])
+        swipe((W // 2, H * 3 // 4), (W // 2, H * 3 // 4 - int(60 * dp)), 900); time.sleep(0.5); check("a short slow swipe lets it go back", state()["open"])
+        adb("shell", "input", "swipe", str(int(W - 60 * dp)), "3", str(int(W - 60 * dp)), str(int(420 * dp)), "200"); time.sleep(0.8); check("no Control Center on it", not ctl("control-center")["open"]); adb("shell", "cmd", "statusbar", "collapse"); time.sleep(0.8)
+        up(); time.sleep(0.6); s = state(); check("swiping up opens the app that was there", not s["open"] and not s["locked"] and "deskclock" in top(), (s, top()))
+        ctl("control", "volume", "40"); screen_off(); screen_off(); time.sleep(1.5); s = state(); check("one cover, however often it sleeps", adb("shell", "dumpsys activity activities | grep -c 'Hist .*LockActivity'").strip() == "1", s); wake(); up()
+        adb("shell", "locksettings set-pin 1397"); time.sleep(1); home(); sleep(); s = state(); check("with a PIN it covers it too", s["open"] and s["locked"]); shot("lock-pin")
+        up(); time.sleep(0.8); check("swiping up asks for the PIN and unlocks nothing", state()["locked"] and locked()); shot("lock-ask")
+        adb("shell", "input", "text", "1397"); adb("shell", "input", "keyevent", "ENTER"); time.sleep(2.5); s = state(); check("the PIN opens the home screen", not s["locked"] and not s["open"] and "HomeActivity" in top(), (s, top()))
+        sleep(); up(); adb("shell", "input", "keyevent", "BACK"); time.sleep(1.2); s = state(); check("going back from the PIN shows the cover again", s["open"] and s["locked"], s); shot("lock-again")
+        home(); s = state(); check("the Home button does not get past it", s["locked"] and locked(), s)
+        up(); adb("shell", "input", "text", "1397"); adb("shell", "input", "keyevent", "ENTER"); time.sleep(2)
+        ctl("settings", "set", "lockScreen", "false"); sleep(); s = state(); check("switched off, Android's own shows", not s["open"] and s["locked"], s)
+    finally:
+        adb("shell", "locksettings clear --old 1397"); adb("shell", "wm", "dismiss-keyguard"); adb("shell", "locksettings set-disabled true"); time.sleep(1); adb("shell", "wm", "dismiss-keyguard")
+        ctl("allow", "layer", "--remove"); ctl("allow", "badges", "--remove")
+
+
+ctl("settings", "set", "dockLibrary", "true")  # the checks look for its button; the restore below puts the setting back
 try:
     for part in PARTS:
         globals()["part_" + part]()

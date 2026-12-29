@@ -12,15 +12,15 @@ class LayoutTest {
     private fun Layout.allApps() = (dock + items.values.flatMap { when (it) { is AppItem -> listOf(it.app); is FolderItem -> it.apps; else -> emptyList() } }).sorted()
 
     @Test fun fillsThenStartsANewPage() {
-        val l = apps(31).ok()
+        val l = apps(25).ok()
         assertEquals(2, l.pages(Side.LAND)); assertEquals(2, l.pages(Side.PORT))
-        assertEquals(Pos(0, 5, 0), l.land["i6"]); assertEquals(Pos(0, 0, 1), l.port["i6"])
+        assertEquals(Pos(0, 5, 0), l.land["i6"]); assertEquals(Pos(0, 0, 1), l.port["i5"])
     }
 
     @Test fun keepsGaps() = assertEquals(Pos(0, 3, 3), apps(2).move("i2", Side.LAND, Pos(0, 3, 3)).ok().land["i2"])
 
     @Test fun movingChangesOneOrientationOnly() {
-        val l = apps(3); assertEquals(l.port, l.move("i1", Side.LAND, Pos(0, 4, 4)).port)
+        val l = apps(3); assertEquals(l.port, l.move("i1", Side.LAND, Pos(0, 4, 3)).port)
     }
 
     @Test fun displacedAppGoesToTheNearestFreeCell() {
@@ -44,7 +44,7 @@ class LayoutTest {
         val l = apps(9)
         assertEquals("234156789", l.move("i1", Side.LAND, Pos(0, 3, 0)).ok().row()); assertEquals("912345678", l.move("i9", Side.LAND, Pos(0, 0, 0)).ok().row())
         assertEquals("12x3456789", l.addApp("x", Side.LAND, Pos(0, 2, 0)).ok().row())
-        val full = apps(30).addApp("x", Side.LAND, Pos(0, 0, 0)).ok(); assertEquals("30", full.row(page = 1)); assertEquals(31, full.allApps().size)
+        val full = apps(24).addApp("x", Side.LAND, Pos(0, 0, 0)).ok(); assertEquals("24", full.row(page = 1)); assertEquals(25, full.allApps().size)
     }
     @Test fun appsFlowAroundAWidget() {
         val l = apps(8).addWidget(Size.S, "clock", at = Pos(0, 0, 0)).ok(); val n = l.closeGaps(Side.LAND).ok()
@@ -57,8 +57,8 @@ class LayoutTest {
     }
 
     @Test fun widgetOnAFullPagePushesAppsOn() {
-        val l = apps(30).addWidget(Size.L, "clock", at = Pos(0, 0, 0)).ok()
-        assertEquals(Pos(0, 0, 0), l.land["i31"]); assertEquals(30, l.allApps().size); assertEquals(16, l.onPage(Side.LAND, 1).size)
+        val l = apps(24).addWidget(Size.L, "clock", at = Pos(0, 0, 0)).ok()
+        assertEquals(Pos(0, 0, 0), l.land["i25"]); assertEquals(24, l.allApps().size); assertEquals(4, l.onPage(Side.LAND, 1).size)
     }
 
     @Test fun widestWidgetFitsPortrait() { Layout().addWidget(Size.XL, "calendar").ok() }
@@ -66,7 +66,7 @@ class LayoutTest {
     @Test fun folderTakesThePlaceAndGoesWhenEmpty() {
         var l = apps(3).intoFolder("app1", "i2").ok()
         assertEquals(listOf("app2", "app1"), (l.items["i2"] as FolderItem).apps); assertNull(l.items["i1"])
-        l = l.outOfFolder("i2", "app1", Side.LAND, Pos(0, 5, 4)).ok()
+        l = l.outOfFolder("i2", "app1", Side.LAND, Pos(0, 5, 3)).ok()
         assertEquals(listOf("app1", "app2", "app3"), l.allApps())
         assertEquals(AppItem("i2", "app2"), l.items["i2"]); assertEquals(listOf("app1", "app2", "app3"), l.allApps())
     }
@@ -118,13 +118,42 @@ class LayoutTest {
     }
 
     @Test fun pagesMoveAndHide() {
-        val l = apps(61).movePage(Side.LAND, 2, 0).ok()
-        assertEquals(0, l.land.getValue("i61").page); assertEquals(1, l.land.getValue("i1").page); assertEquals(2, l.port.getValue("i61").page)
+        val l = apps(49).movePage(Side.LAND, 2, 0).ok()
+        assertEquals(0, l.land.getValue("i49").page); assertEquals(1, l.land.getValue("i1").page); assertEquals(2, l.port.getValue("i49").page)
         val h = l.hidePage(Side.LAND, 0, true).ok()
-        assertEquals(listOf(1, 2), h.visiblePages(Side.LAND)); assertNotEquals(0, h.addApp("new").ok().land.getValue("i62").page)
+        assertEquals(listOf(1, 2), h.visiblePages(Side.LAND)); assertNotEquals(0, h.addApp("new").ok().land.getValue("i50").page)
         assertEquals(setOf(2), h.movePage(Side.LAND, 0, 2).ok().hidden(Side.LAND))
-        assertEquals(emptySet<Int>(), h.remove("i61").ok().hidden(Side.LAND)) // the hidden page is gone, so nothing is hidden
+        assertEquals(emptySet<Int>(), h.remove("i49").ok().hidden(Side.LAND)) // the hidden page is gone, so nothing is hidden
         assertEquals(1, h.hidePage(Side.LAND, 1, true).hidePage(Side.LAND, 2, true).ok().visiblePages(Side.LAND).size)
+    }
+
+    /** A layout as Slate 0.3 saved it: full pages of 6x5 and 5x6, a page with widgets, and a hidden page. */
+    private fun old(): String {
+        val items = LinkedHashMap<String, Item>(); val land = HashMap<String, Pos>(); val port = HashMap<String, Pos>(); var n = 0
+        fun add(i: Item, l: Pos, p: Pos) { items[i.id] = i; land[i.id] = l; port[i.id] = p }
+        for (k in 0 until 30) { n++; add(AppItem("i$n", "app$n"), Pos(0, k % 6, k / 6), Pos(0, k % 5, k / 5)) }
+        n++; add(WidgetItem("i$n", Size.S, listOf(WidgetRef("i$n.1", "clock"))), Pos(1, 0, 0), Pos(1, 0, 0))
+        n++; add(WidgetItem("i$n", Size.L, listOf(WidgetRef("i$n.1", "calendar"))), Pos(1, 2, 0), Pos(1, 0, 2))
+        n++; add(FolderItem("i$n", "Two", listOf("x", "y")), Pos(1, 0, 4), Pos(1, 4, 5))
+        n++; add(AppItem("i$n", "last"), Pos(2, 3, 2), Pos(2, 4, 1))
+        return LayoutFile.encode(Layout(items, land, port, listOf("d1"), n + 1, setOf(2), setOf(2))).replace(Regex(""",\s*"grid": "6x4""""), "")
+    }
+
+    @Test fun theOldGridLosesNothing() {
+        val text = old(); assertFalse("grid" in text); val l = LayoutFile.decode(text).ok()
+        assertEquals(((1..30).map { "app$it" } + listOf("x", "y", "last", "d1")).sorted(), l.allApps()); assertEquals(34, l.items.size)
+        assertEquals(Pos(0, 5, 3), l.land["i24"]); assertEquals(Pos(1, 0, 0), l.land["i25"]) // the fifth row moved to a page of its own
+        assertEquals(Pos(2, 0, 0), l.land["i31"]); assertEquals(Pos(2, 1, 0), l.land["i32"]); assertEquals(Pos(3, 3, 2), l.land["i34"])
+        assertEquals(setOf(3), l.hidden(Side.LAND)); assertEquals(setOf(3), l.hidden(Side.PORT))
+        assertEquals(l, LayoutFile.decode(LayoutFile.encode(l))) // converted only once
+    }
+
+    @Test fun theOldGridIsKeptBesideTheNewOne() {
+        val d = Files.createTempDirectory("slate").toFile()
+        try {
+            val text = old(); File(d, "layout.json").writeText(text); val f = LayoutFile(d); val l = f.load()!!
+            f.save(l); f.save(l.toDock("app1")); assertEquals(text, File(d, "layout.6x5.json").readText()); assertEquals(l.toDock("app1"), f.load())
+        } finally { d.deleteRecursively() }
     }
 
     @Test fun damagedFileFallsBackToBackup() {

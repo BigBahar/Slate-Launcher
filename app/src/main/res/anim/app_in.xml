@@ -1,3 +1,3 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app fades in over Slate's own picture of the icon growing into it. -->
-<alpha xmlns:android="http://schemas.android.com/apk/res/android" android:fromAlpha="0" android:toAlpha="1" android:startOffset="150" android:duration="170" android:fillBefore="true" android:fillEnabled="true" android:interpolator="@android:interpolator/linear" />
+<!-- The app fades in over the card its icon has grown into. -->
+<alpha xmlns:android="http://schemas.android.com/apk/res/android" android:fromAlpha="0" android:toAlpha="1" android:duration="140" android:fillBefore="true" android:fillEnabled="true" android:interpolator="@android:interpolator/linear" />

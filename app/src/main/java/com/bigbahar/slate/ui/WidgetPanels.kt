@@ -28,14 +28,13 @@ import kotlinx.coroutines.withContext
 /** Slides in from the side before the first page. */
 @Composable fun TodayPanel(st: HomeState, geo: Geo) {
     if (!st.todayOpen && st.today.value <= 0.001f) return
-    val d = LocalDensity.current; val dir = if (geo.rtl) -1 else 1; val w = minOf(440.dp, with(d) { geo.screen.width.toDp() } - 60.dp); val gap = 14.dp; val small = (w - gap) / 2; val h = small * 0.92f
+    val d = LocalDensity.current; val dir = if (geo.rtl) -1 else 1; val w = minOf(310.dp, with(d) { geo.screen.width.toDp() } - 60.dp); val gap = 24.dp; val small = (w - gap) / 2; val h = small
     val list = Home.layout.today
     // Two small widgets that follow each other share a row.
     val rows = remember(list) { buildList<List<WidgetItem>> { for (i in list) { val l = lastOrNull(); if (i.size == Size.S && l?.size == 1 && l[0].size == Size.S) { removeAt(lastIndex); add(l + i) } else add(listOf(i)) } } }
-    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = 0.25f * st.today.value.coerceIn(0f, 1f)) }.draggable(rememberDraggableState { st.moveToday(it * dir) }, Orientation.Horizontal, onDragStopped = { st.settleToday(it * dir) })) {
-        Column(Modifier.fillMaxHeight().width(w + 80.dp).graphicsLayer { translationX = (st.today.value - 1) * size.width * dir; alpha = (st.today.value * 1.5f).coerceIn(0f, 1f) }
-            .verticalScroll(rememberScrollState()).padding(start = 40.dp, end = 40.dp, top = with(d) { geo.top.toDp() } + 26.dp, bottom = with(d) { geo.bottom.toDp() } + 40.dp), Arrangement.spacedBy(gap)) {
-            Words(Live.date("EEEEMMMMd"), Modifier.padding(start = 4.dp, bottom = 4.dp).semantics { heading() }, 28.sp, weight = FontWeight.SemiBold, lines = 1, onWallpaper = true)
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = 0.14f * st.today.value.coerceIn(0f, 1f)) }.draggable(rememberDraggableState { st.moveToday(it * dir) }, Orientation.Horizontal, onDragStopped = { st.settleToday(it * dir) })) {
+        Column(Modifier.fillMaxHeight().width(w + 104.dp).graphicsLayer { translationX = (st.today.value - 1) * size.width * dir; alpha = (st.today.value * 1.5f).coerceIn(0f, 1f) }
+            .verticalScroll(rememberScrollState()).padding(start = 64.dp, end = 40.dp, top = with(d) { geo.top.toDp() } + 34.dp, bottom = with(d) { geo.bottom.toDp() } + 40.dp), Arrangement.spacedBy(gap)) {
             if (list.isEmpty()) Words("Widgets you add to Today View appear here.", Modifier.padding(start = 4.dp), onWallpaper = true)
             for (r in rows) key(r[0].id) { Row(horizontalArrangement = Arrangement.spacedBy(gap)) { for (i in r) key(i.id) { WidgetTile(st, Spot.InToday(i.id), i, if (i.size == Size.S) small else w, if (i.size == Size.L) h * 2 + gap else h) } } }
             Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)) { GlassButton("Add Widget") { st.addToToday = true; st.sheet = Sheet.WIDGETS } }
@@ -87,7 +86,7 @@ private class Offer(val kind: String, val name: String, val about: String, val s
     }
 }
 
-private fun sizeName(s: Size) = when (s) { Size.S -> "Small"; Size.M -> "Medium"; Size.L -> "Large"; Size.XL -> "Extra large" }
+internal fun sizeName(s: Size) = when (s) { Size.S -> "Small"; Size.M -> "Medium"; Size.L -> "Large"; Size.XL -> "Extra large" }
 
 @Composable private fun Source(name: String, on: Boolean, picture: @Composable () -> Unit, onClick: () -> Unit) =
     Row(Modifier.fillMaxWidth().press(name, radius = 16.dp, onClick = onClick).semantics { selected = on }.background(if (on) LocalInk.current.fill else Color.Transparent, Smooth(16.dp)).heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 7.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {

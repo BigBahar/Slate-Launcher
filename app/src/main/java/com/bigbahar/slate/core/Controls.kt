@@ -10,6 +10,8 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** Everything Control Center can hold, with the sizes each may have, in cells. */
 enum class Knob(val title: String, vararg val sizes: Pair<Int, Int>) {
+    /** Flight mode, Wi-Fi and Bluetooth in one block, with a way to Android's other connections. */
+    CONNECT("Connections", 2 to 2),
     WIFI("Wi-Fi", 2 to 1, 1 to 1), BLUETOOTH("Bluetooth", 2 to 1, 1 to 1), AIRPLANE("Flight mode", 1 to 1, 2 to 1),
     MEDIA("Music", 2 to 2, 4 to 2), BRIGHTNESS("Brightness", 1 to 2, 2 to 2), VOLUME("Volume", 1 to 2, 2 to 2),
     ROTATION("Rotation lock", 1 to 1, 2 to 1), QUIET("Do not disturb", 2 to 1, 1 to 1), DARK("Dark mode", 1 to 1, 2 to 1), TORCH("Torch", 1 to 1, 2 to 1),
@@ -22,8 +24,8 @@ data class Tile(val knob: Knob, val w: Int, val h: Int) { constructor(k: Knob) :
 
 object Controls {
     const val COLUMNS = 4
-    val first = listOf(Tile(Knob.WIFI), Tile(Knob.MEDIA), Tile(Knob.BLUETOOTH), Tile(Knob.AIRPLANE), Tile(Knob.ROTATION), Tile(Knob.BRIGHTNESS), Tile(Knob.VOLUME), Tile(Knob.QUIET),
-        Tile(Knob.DARK), Tile(Knob.SCREENSHOT), Tile(Knob.LOCK), Tile(Knob.TIMER), Tile(Knob.CAMERA), Tile(Knob.SETTINGS))
+    val first = listOf(Tile(Knob.CONNECT), Tile(Knob.MEDIA), Tile(Knob.ROTATION), Tile(Knob.DARK), Tile(Knob.BRIGHTNESS), Tile(Knob.VOLUME), Tile(Knob.QUIET),
+        Tile(Knob.SCREENSHOT), Tile(Knob.LOCK), Tile(Knob.TIMER), Tile(Knob.CAMERA), Tile(Knob.SETTINGS))
 
     /** The left top cell of each tile: the first gap it fits in, row by row. */
     fun pack(tiles: List<Tile>): Map<Knob, Pair<Int, Int>> {
@@ -55,7 +57,9 @@ object Controls {
         return l
     }
     /** Reads a saved arrangement. A part this version does not know is left out, so it cannot cost the other settings. */
-    fun saved(text: String) = text.split(',').mapNotNull { runCatching { parse(it).firstOrNull() }.getOrNull() }.distinctBy { it.knob }
+    fun saved(text: String) = if (text == BEFORE) first else text.split(',').mapNotNull { runCatching { parse(it).firstOrNull() }.getOrNull() }.distinctBy { it.knob }
+    /** What 0.3 began with. Whoever never changed it gets the new one. */
+    private const val BEFORE = "wifi:2x1,media:2x2,bluetooth:2x1,airplane:1x1,rotation:1x1,brightness:1x2,volume:1x2,quiet:2x1,dark:1x1,screenshot:1x1,lock:1x1,timer:1x1,camera:1x1,settings:1x1"
     fun text(l: List<Tile>) = l.joinToString(",") { "${it.knob.name.lowercase()}:${it.w}x${it.h}" }
 }
 

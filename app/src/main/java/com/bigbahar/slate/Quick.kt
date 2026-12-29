@@ -84,7 +84,10 @@ object Quick {
         val s = AudioManager.STREAM_MUSIC
         // The eye sees steps in dark light better than in bright light, so the slider is not the plain number.
         val light = (Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f).coerceIn(0f, 1f).pow(1 / 2.2f)
-        return Now(on, mapOf(Knob.BRIGHTNESS to light, Knob.VOLUME to audio.getStreamVolume(s).toFloat() / audio.getStreamMaxVolume(s)), player()?.let(::song)?.takeIf { it.playing || it.title.isNotBlank() })
+        // Android keeps whole steps. Where the finger let go counts, as long as it stands for the step Android has.
+        fun kept(k: Knob, real: Float, step: (Float) -> Int) = now.level[k]?.takeIf { step(it) == step(real) } ?: real
+        val loud = audio.getStreamMaxVolume(s)
+        return Now(on, mapOf(Knob.BRIGHTNESS to kept(Knob.BRIGHTNESS, light) { (it.pow(2.2f) * 255).roundToInt().coerceIn(1, 255) }, Knob.VOLUME to kept(Knob.VOLUME, audio.getStreamVolume(s).toFloat() / loud) { (it * loud).roundToInt() }), player()?.let(::song)?.takeIf { it.playing || it.title.isNotBlank() })
     }
     fun refresh() { val n = runCatching { read() }.onFailure { Log.w("Slate", "controls not read", it) }.getOrNull() ?: return; Home.ui.post { now = n } }
 
@@ -121,6 +124,7 @@ object Quick {
             Knob.TIMER -> open(null, Intent(AlarmClock.ACTION_SHOW_TIMERS), Intent(AlarmClock.ACTION_SHOW_ALARMS))
             Knob.CAMERA -> open(null, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
             Knob.SETTINGS -> open(null, Intent(Settings.ACTION_SETTINGS))
+            Knob.CONNECT -> open(null, Intent(Settings.ACTION_WIRELESS_SETTINGS), Intent(Settings.ACTION_SETTINGS))
             Knob.MEDIA -> { play(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); Outcome() }
             Knob.BRIGHTNESS, Knob.VOLUME -> throw IllegalArgumentException("${k.title} takes a number from 0 to 100")
         }.also { refresh() }
@@ -144,7 +148,7 @@ object Quick {
     /** Android's page for [k], as holding it opens. False when there is none. */
     fun more(k: Knob): Boolean {
         val a = when (k) {
-            Knob.WIFI -> Settings.ACTION_WIFI_SETTINGS; Knob.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS; Knob.AIRPLANE -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            Knob.CONNECT -> Settings.ACTION_WIRELESS_SETTINGS; Knob.WIFI -> Settings.ACTION_WIFI_SETTINGS; Knob.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS; Knob.AIRPLANE -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
             Knob.BRIGHTNESS, Knob.DARK, Knob.ROTATION -> Settings.ACTION_DISPLAY_SETTINGS; Knob.VOLUME -> Settings.ACTION_SOUND_SETTINGS; Knob.QUIET -> "android.settings.ZEN_MODE_SETTINGS"
             Knob.MEDIA -> return player()?.let { c.packageManager.getLaunchIntentForPackage(it.packageName) }?.let { runCatching { c.startActivity(it) }.isSuccess } ?: false
             else -> return false

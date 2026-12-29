@@ -60,7 +60,8 @@ object Widgets {
         val d = Home.app.resources.displayMetrics.density
         val w = if (i.targetCellWidth > 0) i.targetCellWidth else Math.ceil(i.minWidth / d / 90.0).toInt()
         val h = if (i.targetCellHeight > 0) i.targetCellHeight else Math.ceil(i.minHeight / d / 90.0).toInt()
-        return if (h <= 2) (if (w <= 2) Size.S else Size.M) else Size.L
+        // Slate's cells are about twice as wide as those Android counts in.
+        return if (h <= 2) (if (w <= 2) Size.S else Size.M) else if (w <= 4) Size.L else Size.XL
     }
 
     fun start() { runCatching { host.startListening() }.onFailure { Log.w("Slate", "widgets do not update", it) } }

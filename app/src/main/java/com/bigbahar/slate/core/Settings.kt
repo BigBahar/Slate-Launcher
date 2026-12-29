@@ -24,6 +24,10 @@ data class Settings(
     val statusBar: Boolean = true,
     /** Lets Slate use root for what Android keeps from apps, such as switching Wi-Fi. */
     val root: Boolean = false,
+    /** Slate's clock, music and notifications over Android's lock screen. */
+    val lockScreen: Boolean = false,
+    /** What notifications say is shown there too, even when the tablet has a PIN. */
+    val lockPreviews: Boolean = false,
     val newAppsHome: Boolean = true,
     val autoUpdate: Boolean = true,
     /** Numbers on icons for waiting notifications. */
@@ -52,6 +56,8 @@ data class Settings(
             "root" -> copy(root = bool())
             "appDock" -> copy(appDock = bool())
             "solidGlass" -> copy(solidGlass = bool())
+            "lockScreen" -> copy(lockScreen = bool())
+            "lockPreviews" -> copy(lockPreviews = bool())
             "newAppsHome" -> copy(newAppsHome = bool())
             "welcomed" -> copy(welcomed = bool())
             "badges" -> copy(badges = bool())

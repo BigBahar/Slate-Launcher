@@ -43,7 +43,10 @@ def call(a, cmd, **args):
     m = re.search(r'data="([A-Za-z0-9+/=]+)"', out)
     if not m:
         die("no answer from Slate. Is it installed? Run: slatectl install")
-    r = json.loads(base64.b64decode(m.group(1)))
+    try:
+        r = json.loads(base64.b64decode(m.group(1)))
+    except ValueError:
+        die("Slate answered something that cannot be read")
     if not r.pop("ok"):
         die(r["error"])
     return r
@@ -100,6 +103,20 @@ def search(a):
     r = call(a, "search", query=a.query)
     show(a, r, "\n".join(([f"= {r['sum']}"] if r["sum"] else []) + [f"{x['label']:28} {x['app']}" for x in r["apps"]]
         + [f"{x['label']:28} shortcut in {x['package']}" for x in r["shortcuts"]] + [f"{x:28} contact" for x in r["contacts"]] + [f"{x:28} setting" for x in r["settings"]]) or "nothing found")
+
+
+def contact(a):
+    r = call(a, "contact", name=a.name)
+    show(a, r, "opened " + r["name"])
+
+
+def notifications(a):
+    r = call(a, "notes", open=a.open)
+    if not r["allowed"]:
+        die("Slate may not read notifications. Run: slatectl allow badges")
+    if not r["on"]:
+        die("Slate reads notifications only for its lock screen, which is off. Run: slatectl settings set lockScreen true")
+    show(a, r, "\n".join(f"{i:3} {x['name']}: {x['title']}  {x['text']}".rstrip() for i, x in enumerate(r["notes"])) or "no notifications")
 
 
 def do(a, cmd, said, **args):
@@ -181,6 +198,11 @@ def allow(a):
 def control_center(a):
     r = call(a, "control-center", do=a.do)
     show(a, r, f"allowed: {'yes' if r['allowed'] else 'no (slatectl allow layer)'}\nsetting controlCenter: {'on' if r['on'] else 'off'}\non screen: {'yes' if r['open'] else 'no'}")
+
+
+def lock_screen(a):
+    r = call(a, "lock-screen", do=a.do)
+    show(a, r, f"allowed: {'yes' if r['allowed'] else 'no (slatectl allow layer)'}\nsetting lockScreen: {'on' if r['on'] else 'off'}\non screen: {'yes' if r['open'] else 'no'}\ntablet locked: {'yes' if r['locked'] else 'no'}")
 
 
 def controls(a):
@@ -367,12 +389,15 @@ def main():
     add("photos", photos, "Pictures in the Photos widget", "photos add beach.jpg", arg("what", choices=["list", "add", "clear"]), arg("pictures", nargs="*"))
     add("calendar", calendar, "What the Calendar widget reads: the next 7 days", "calendar --json")
     add("badges", badges, "Waiting notifications for each app", "badges --json")
+    add("notifications", notifications, "The notifications on Slate's lock screen; --open opens one", "notifications --open 0", arg("--open", type=int, metavar="N", help="the number in the list"))
+    add("contact", contact, "Open the contact that search finds first", "contact Dana", arg("name"))
     add("allow", allow, "Give Slate a permission without touching the tablet, or --remove it", "allow calendar", arg("what", choices=["calendar", "contacts", "badges", "widgets", "updates", "layer", "brightness", "quiet"]), arg("--remove", action="store_true"))
     add("control-center", control_center, "Open or close Control Center, or open the power menu from it (needs: allow layer)", "control-center show", arg("do", nargs="?", default="status", choices=["status", "show", "hide", "power"]))
     add("controls", controls, "Every control and its state; * marks those shown. --set arranges them, with sizes", "controls --set wifi:2x1,media:2x2,volume,dark", arg("--set", metavar="LIST", help="comma separated, or: default"))
     add("control", control, "Use one control: on, off, toggle, a number for sliders, play, pause, next, previous, or more for its settings page", "control volume 40", arg("name"), arg("value", nargs="?", default="toggle"))
+    add("lock-screen", lock_screen, "Slate's lock screen over Android's; hide swipes it up, which opens a tablet without a PIN and asks for the PIN on any other (needs: allow layer, settings set lockScreen true)", "lock-screen show", arg("do", nargs="?", default="status", choices=["status", "show", "hide"]))
     add("app-dock", app_dock, "The Dock on top of the app that is open (needs: allow layer)", "app-dock show", arg("do", nargs="?", default="status", choices=["status", "show", "hide"]))
-    add("go", go, "Show a part of the home screen", "go today", arg("where", choices=["home", "today", "library", "search", "edit", "widgets", "settings"]))
+    add("go", go, "Show a part of the home screen", "go today", arg("where", choices=["home", "today", "library", "search", "edit", "widgets", "customize", "pages", "settings"]))
     add("folder-add", lambda a: edit(a, "folder-add", app=a.app, onto=a.onto, name=a.name), "Put an app into a folder, or on an app to make one", "folder-add Maps Clock --name Tools", arg("app"), arg("onto"), arg("--name"))
     add("folder-rename", lambda a: edit(a, "folder-rename", item=a.folder, name=a.name), "Rename a folder", "folder-rename Tools Travel", arg("folder"), arg("name"))
     add("folder-out", lambda a: edit(a, "folder-out", item=a.folder, app=a.app, side=a.side, **place(a)), "Take an app out of a folder", "folder-out Tools Maps 0 2 2", arg("folder"), arg("app"), at, side)
@@ -390,7 +415,7 @@ def main():
     add("open-setting", lambda a: do(a, "open-setting", f"opened {a.name}", name=a.name), "Open an Android setting that search can find", 'open-setting Wi-Fi', arg("name"))
     add("web", lambda a: do(a, "web", "opened", query=a.query), "Search the web on the tablet", 'web "weather today"', arg("query"))
     add("home-app", home_app, "Make Slate the home app; --choose shows the tablet's list, to go back to another one", "home-app", arg("--choose", action="store_true"))
-    add("settings", settings, "Read or change settings: look, tone, tintHue, tintSaturation, largeIcons, dockRecents, dockLibrary, appDock, controlCenter, controls, statusBar, root, solidGlass, newAppsHome, badges, fahrenheit, autoUpdate", "settings set look tinted", arg("what", choices=["get", "set"]), arg("name", nargs="?"), arg("value", nargs="?"))
+    add("settings", settings, "Read or change settings: look, tone, tintHue, tintSaturation, largeIcons, dockRecents, dockLibrary, appDock, controlCenter, lockScreen, lockPreviews, controls, statusBar, root, solidGlass, newAppsHome, badges, fahrenheit, autoUpdate", "settings set look tinted", arg("what", choices=["get", "set"]), arg("name", nargs="?"), arg("value", nargs="?"))
     add("wallpaper", wallpaper, "Set the wallpaper from a picture (- reads stdin), or: reset", "wallpaper beach.jpg", arg("picture"))
     add("check-update", update, "Look for an update", "check-update --install", arg("--install", action="store_true", help="install it too"), arg("--url", help="another update address; empty goes back to the normal one"))
     add("backup", backup, "Save layout and settings to a file", "backup slate.json", arg("file", nargs="?", default="-"))

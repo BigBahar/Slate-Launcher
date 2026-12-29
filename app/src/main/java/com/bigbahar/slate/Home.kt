@@ -87,7 +87,7 @@ object Home {
         disk.execute { runCatching { file.save(next) }.onFailure { Log.e("Slate", "layout not saved", it) } }
     }
 
-    fun change(f: (Settings) -> Settings) { settings = f(settings); val s = settings; SystemLayer.now?.sync(); write("settings.json") { json.encodeToString(Settings.serializer(), s) } }
+    fun change(f: (Settings) -> Settings) { val was = settings.lockScreen; settings = f(settings); val s = settings; SystemLayer.now?.sync(); if (s.lockScreen != was) Badges.now?.count(); write("settings.json") { json.encodeToString(Settings.serializer(), s) } }
 
     fun settingsJson(s: Settings = settings) = json.encodeToString(Settings.serializer(), s)
     fun settingsFrom(text: String) = json.decodeFromString(Settings.serializer(), text)
@@ -115,11 +115,13 @@ object Home {
         }.onFailure { Log.e("Slate", "$name not saved", it) }
     }
 
+    /** The name of an app, also of one that is switched off. */
+    fun nameOf(key: String): String = apps[key]?.label ?: key.substringBefore('/').let { p -> runCatching { app.packageManager.let { it.getApplicationLabel(it.getApplicationInfo(p, android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS)).toString() } }.getOrDefault(p) }
     fun keyOf(c: ComponentName, u: UserHandle): String =
         c.flattenToShortString() + if (u == Process.myUserHandle()) "" else "#" + app.getSystemService(UserManager::class.java).getSerialNumberForUser(u)
 
     private fun loadApps(): Map<String, AppInfo> = app.getSystemService(UserManager::class.java).userProfiles.flatMap { u ->
-        launcher.getActivityList(null, u).filter { it.componentName.packageName != app.packageName }.map {
+        launcher.getActivityList(null, u).map {
             AppInfo(AppMeta(keyOf(it.componentName, u), it.label.toString(), it.componentName.packageName, it.applicationInfo.category, it.firstInstallTime), it)
         }
     }.associateBy { it.key }
@@ -169,6 +171,7 @@ object Home {
 
     fun open(c: Context, key: String, from: android.graphics.Rect? = null, options: android.os.Bundle? = null): Boolean {
         val a = apps[key] ?: return false
+        if (a.meta.pkg == app.packageName && HomeActivity.visible) { HomeActivity.now?.go("settings"); return true }
         return runCatching { launcher.startMainActivity(a.info.componentName, a.info.user, from, options); opened(key) }
             .onFailure { android.widget.Toast.makeText(c, "${a.label} could not be opened", android.widget.Toast.LENGTH_SHORT).show() }.isSuccess
     }

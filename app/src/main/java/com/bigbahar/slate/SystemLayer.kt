@@ -46,7 +46,12 @@ class SystemLayer : AccessibilityService() {
     private var token: IBinder? = null
 
     private val screen = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { if (i.action == Intent.ACTION_SCREEN_OFF) close(); sync() }
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.action == Intent.ACTION_SCREEN_OFF) { close(); LockActivity.show(c) }
+            // Without a PIN Android says this each time the screen goes on, also when nobody has opened anything. The cover then stays until it is swiped away.
+            if (i.action == Intent.ACTION_USER_PRESENT && getSystemService(KeyguardManager::class.java).isDeviceSecure) LockActivity.now?.leave()
+            sync()
+        }
     }
 
     override fun onServiceConnected() {
@@ -55,7 +60,8 @@ class SystemLayer : AccessibilityService() {
         registerReceiver(screen, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) })
         sync()
     }
-    override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+    /** Another window came up. Only that fact is used, never what is in it: it is the one sign that another app has become the home app. */
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) { if ((strip != null || corner != null || shade != null) && !isHome(this)) sync() }
     override fun onInterrupt() {}
     override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); dropStrips(); sync() } // the turned screen has other edges
     override fun onDestroy() {
@@ -64,8 +70,8 @@ class SystemLayer : AccessibilityService() {
         super.onDestroy()
     }
 
-    /** Never on the lock screen, and only while Slate is the home app: another home app, such as Kiosk, may be keeping apps out of reach. */
-    private val allowed get() = isHome(this) && !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    /** Never on the lock screen (which can come up some time after the screen went off), and only while Slate is the home app: another home app, such as Kiosk, may be keeping apps out of reach. */
+    private val allowed get() = getSystemService(android.os.PowerManager::class.java).isInteractive && isHome(this) && !LockActivity.visible && !getSystemService(KeyguardManager::class.java).isKeyguardLocked
     private val dockAllowed get() = allowed && Home.settings.appDock && !HomeActivity.visible
     private val centerAllowed get() = allowed && Home.settings.controlCenter
 
@@ -78,8 +84,9 @@ class SystemLayer : AccessibilityService() {
         if (center && corner == null) corner = corner().takeIf { add(it, params(dp(150), maxOf(dp(24), statusBar()), LayoutParams.FLAG_NOT_FOCUSABLE).apply { gravity = Gravity.TOP or Gravity.RIGHT; title = "Slate corner" }) }
         else if (!center) { corner = gone(corner) }
         // Android's status bar is hidden on the home screen, and would need a second swipe to open the notifications.
-        val top = center && Home.settings.statusBar && HomeActivity.visible
-        if (top && shade == null) shade = shade().takeIf { add(it, params(windows.currentWindowMetrics.bounds.width() - dp(150), maxOf(dp(24), statusBar()), LayoutParams.FLAG_NOT_FOCUSABLE).apply { gravity = Gravity.TOP or Gravity.LEFT; title = "Slate top" }) }
+        val top = allowed && Home.settings.statusBar && HomeActivity.visible; val wide = windows.currentWindowMetrics.bounds.width() - if (center) dp(150) else 0
+        if (shade?.let { it.layoutParams?.width != wide } == true) shade = gone(shade)
+        if (top && shade == null) shade = shade().takeIf { add(it, params(wide, maxOf(dp(24), statusBar()), LayoutParams.FLAG_NOT_FOCUSABLE).apply { gravity = Gravity.TOP or Gravity.LEFT; title = "Slate top" }) }
         else if (!top) { shade = gone(shade) }
     }
 
@@ -103,6 +110,8 @@ class SystemLayer : AccessibilityService() {
         } else if (!follow) pane?.pull?.let { it.finger = null; it.open = true }
         return pane != null
     }
+    /** Puts Control Center or the Dock away as the person would. False when there was none. */
+    fun leave(): Boolean { val p = pane ?: return false; if (p.pull == null || p.pull.finger != null) close() else { p.pull.speed = 0f; p.pull.open = false }; return true }
     fun close() { val p = pane ?: return; pane = null; runCatching { windows.removeViewImmediate(p.view) }; p.end() }
     val dockOpen get() = pane?.let { it.pull == null } == true
     val centerOpen get() = pane?.pull?.open == true
@@ -140,7 +149,7 @@ class SystemLayer : AccessibilityService() {
     private fun shade() = View(this).apply {
         var from = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         setOnTouchListener { v, e ->
-            if (stillAllowed(v, e) { centerAllowed }) when (e.actionMasked) { MotionEvent.ACTION_DOWN -> from = e.rawY; else -> if (e.rawY - from > dp(8)) { from = 1e6f; performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) } }
+            if (stillAllowed(v, e) { allowed }) when (e.actionMasked) { MotionEvent.ACTION_DOWN -> from = e.rawY; else -> if (e.rawY - from > dp(8)) { from = 1e6f; performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) } }
             true
         }
     }

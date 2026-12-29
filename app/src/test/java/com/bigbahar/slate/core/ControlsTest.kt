@@ -25,4 +25,8 @@ class ControlsTest {
         val s = Settings(controls = listOf(Tile(Knob.DARK), Tile(Knob.MEDIA, 4, 2))); assertEquals(s, json.decodeFromString(Settings.serializer(), json.encodeToString(Settings.serializer(), s)))
     }
     @Test fun emptyHasNoRows() = assertEquals(0, Controls.rows(emptyList()))
+    @Test fun theUsualControlsOfBeforeBecomeTheNewOnes() {
+        val before = "wifi:2x1,media:2x2,bluetooth:2x1,airplane:1x1,rotation:1x1,brightness:1x2,volume:1x2,quiet:2x1,dark:1x1,screenshot:1x1,lock:1x1,timer:1x1,camera:1x1,settings:1x1"
+        assertEquals(Controls.first, Controls.saved(before)); assertEquals(Controls.parse("wifi:1x1,dark"), Controls.saved("wifi:1x1,dark"))
+    }
 }

@@ -1,6 +1,7 @@
 package com.bigbahar.slate.core
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -13,7 +14,10 @@ class LayoutFile(private val dir: File) {
     private val backup = File(dir, "layout.bak.json")
 
     /** When neither file can be read, a copy is kept, because the next save replaces them. */
-    fun load(): Layout? = read(main) ?: read(backup) ?: null.also { if (main.exists()) runCatching { main.copyTo(File(dir, "layout.damaged.json"), overwrite = true) } }
+    fun load(): Layout? = (read(main) ?: read(backup))?.also { keepOld() } ?: null.also { if (main.exists()) runCatching { main.copyTo(File(dir, "layout.damaged.json"), overwrite = true) } }
+
+    /** The layout as it was before the grid changed stays next to the new one. */
+    private fun keepOld() { for (f in listOf(main, backup)) runCatching { if (f.exists() && isOld(f.readText())) { f.copyTo(File(dir, "layout.6x5.json")); return } } }
 
     @Synchronized fun save(l: Layout) {
         l.problem()?.let { throw IllegalArgumentException(it) }
@@ -29,6 +33,7 @@ class LayoutFile(private val dir: File) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
         fun encode(l: Layout) = json.encodeToString(Layout.serializer(), l)
-        fun decode(s: String): Layout = json.decodeFromString(Layout.serializer(), s).withoutSmallFolders().also { l -> l.problem()?.let { throw IllegalArgumentException(it) } }
+        private fun isOld(s: String) = "grid" !in json.parseToJsonElement(s).jsonObject
+        fun decode(s: String): Layout = json.decodeFromString(Layout.serializer(), s).let { if (isOld(s)) it.fromOldGrid() else it }.withoutSmallFolders().also { l -> l.problem()?.let { throw IllegalArgumentException(it) } }
     }
 }

@@ -7,10 +7,8 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.bigbahar.slate.core.Look
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
-import kotlin.math.sign
 import kotlin.math.sin
 
 /** Draws every app's own icon in the continuous-corner square, in one of the four looks. */
@@ -26,14 +24,14 @@ object Icons {
     /** Slow the first time: call off the main thread. */
     fun load(a: AppInfo, s: Style): ImageBitmap = cached(a.key, s) ?: draw(a, s).asImageBitmap().also { cache.put(a.key to s, it) }
 
-    /** Superellipse, the shape iPad icons use. */
-    fun squircle(size: Float, inset: Float = 0f): Path = Path().apply {
-        val r = size / 2 - inset
-        for (i in 0 until 180) {
-            val t = i * 2 * Math.PI / 180
-            val x = size / 2 + r * sign(cos(t)).toFloat() * abs(cos(t)).pow(2.0 / 5).toFloat()
-            val y = size / 2 + r * sign(sin(t)).toFloat() * abs(sin(t)).pow(2.0 / 5).toFloat()
-            if (i == 0) moveTo(x, y) else lineTo(x, y)
+    /** The same corners as [com.bigbahar.slate.ui.Smooth], so that icons and folders match. */
+    fun squircle(size: Float): Path = Path().apply {
+        val (r, p) = com.bigbahar.slate.ui.Smooth.curve(size * com.bigbahar.slate.ui.ICON_CORNER, size); val steps = 24
+        fun away(x: Double) = r * (1 - x.coerceIn(0.0, 1.0).pow(2.0 / p).toFloat())
+        for (side in 0..3) for (i in 0..steps) {
+            val t = i * Math.PI / 2 / steps; val u = away(cos(t)); val v = away(sin(t))
+            val (x, y) = when (side) { 0 -> u to v; 1 -> size - v to u; 2 -> size - u to size - v; else -> v to size - u }
+            if (isEmpty) moveTo(x, y) else lineTo(x, y)
         }
         close()
     }
@@ -78,13 +76,13 @@ object Icons {
             when (s.look) {
                 Look.DEFAULT -> { c.drawBitmap(l.back, 0f, 0f, null); c.drawBitmap(l.front, 0f, 0f, null) }
                 Look.DARK -> dark(c, l)
-                Look.CLEAR -> { c.drawColor(if (s.dark) 0x59000000 else 0x4DFFFFFF); glyph(c, l, Color.WHITE) }
+                Look.CLEAR -> { c.drawColor(if (s.dark) 0x8C1C1C1E.toInt() else 0x66FFFFFF); glyph(c, l, Color.WHITE) }
                 Look.TINTED -> { plate(c, s.dark, s.tint); glyph(c, l, if (s.dark) s.tint else Color.WHITE) }
             }
             c.restore()
             // A hair of shade keeps a white icon apart from a light picture behind it.
-            if (s.look != Look.CLEAR) c.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = PX * 0.012f; color = 0x24000000 })
-            edge(c, shape, if (s.look == Look.CLEAR) 0.55f else 0.42f)
+            if (s.look != Look.CLEAR) c.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = PX * 0.012f; color = 0x14000000 })
+            edge(c, shape, if (s.look == Look.CLEAR) 0.55f else 0.24f)
             // clipPath leaves hard steps; cutting with an antialiased path smooths them.
             c.drawPath(Path().apply { addRect(0f, 0f, PX.toFloat(), PX.toFloat(), Path.Direction.CW); op(shape, Path.Op.DIFFERENCE) }, Paint(Paint.ANTI_ALIAS_FLAG).apply { blendMode = BlendMode.DST_OUT })
         }
@@ -112,6 +110,8 @@ object Icons {
                 // A pale mark on a coloured plate takes the plate's colour; a dark mark turns white.
                 if (front.colour < 0.15f && front.light > 0.6f && back.colour > 0.25f) p.colorFilter = PorterDuffColorFilter(lift(back.average), PorterDuff.Mode.MULTIPLY)
                 else if (front.colour < 0.15f && front.light < 0.25f) p.colorFilter = PorterDuffColorFilter(0xFFF2F2F7.toInt(), PorterDuff.Mode.SRC_IN)
+                // A deep blue or red would be lost on black: brought up until it can be seen.
+                else if (front.light < 0.22f) { val k = 1.45f; val up = 46f; p.colorFilter = ColorMatrixColorFilter(floatArrayOf(k, 0f, 0f, 0f, up, 0f, k, 0f, 0f, up, 0f, 0f, k, 0f, up, 0f, 0f, 0f, 1f, 0f)) }
                 c.drawBitmap(l.front, 0f, 0f, p)
             }
         }

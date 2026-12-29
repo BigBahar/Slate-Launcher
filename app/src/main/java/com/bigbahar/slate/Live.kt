@@ -163,29 +163,46 @@ object Photos {
     @Synchronized fun clear() { dir.deleteRecursively(); load() }
 }
 
-/** Counts waiting notifications for the numbers on icons. It never reads or keeps what they say. */
+/** A notification for Slate's lock screen. [private]: the person told Android to hide what this app says there. */
+class Note(val key: String, val app: String, val title: String, val text: String, val time: Long, val private: Boolean, val open: android.app.PendingIntent?) {
+    val icon get() = Home.apps.values.firstOrNull { Badges.owner(it.key) == app }?.key
+    val name by lazy { Home.apps[icon]?.label ?: Home.app.packageManager.run { runCatching { getApplicationLabel(getApplicationInfo(app.substringBefore('#'), 0)).toString() }.getOrDefault("App") } }
+}
+
+/** Counts waiting notifications for the numbers on icons. What they say is read only for Slate's lock screen, while that is on, and is never saved. */
 class Badges : NotificationListenerService() {
-    override fun onListenerConnected() = count()
-    override fun onListenerDisconnected() { Home.ui.post { counts = emptyMap() } }
+    override fun onListenerConnected() { now = this; count() }
+    override fun onListenerDisconnected() { now = null; Home.ui.post { counts = emptyMap(); notes = emptyList() } }
     override fun onNotificationPosted(n: StatusBarNotification?) = count()
     override fun onNotificationRemoved(n: StatusBarNotification?) = count()
     override fun onNotificationRankingUpdate(r: RankingMap?) = count()
 
-    private fun count() {
+    fun count() {
         val um = getSystemService(UserManager::class.java)
+        fun owner(n: StatusBarNotification) = n.packageName + if (n.user == Process.myUserHandle()) "" else "#" + um.getSerialNumberForUser(n.user)
         val c = runCatching {
             val rank = Ranking()
             activeNotifications.filter { n -> n.isClearable && n.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 && (!currentRanking.getRanking(n.key, rank) || rank.canShowBadge()) }
-                .groupingBy { it.packageName + if (it.user == Process.myUserHandle()) "" else "#" + um.getSerialNumberForUser(it.user) }.eachCount()
+                .groupingBy(::owner).eachCount()
         }.getOrDefault(emptyMap())
-        Home.ui.post { counts = c }
+        val l = if (!Home.settings.lockScreen) emptyList() else runCatching {
+            activeNotifications.filter { it.isClearable && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }.mapNotNull { n ->
+                val rank = Ranking(); val known = currentRanking.getRanking(n.key, rank); val e = n.notification.extras
+                if (n.notification.visibility == Notification.VISIBILITY_SECRET || known && (rank.lockscreenVisibilityOverride == Notification.VISIBILITY_SECRET || rank.importance <= android.app.NotificationManager.IMPORTANCE_MIN)) null
+                else Note(n.key, owner(n), e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(), e.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(), n.postTime, known && rank.lockscreenVisibilityOverride == Notification.VISIBILITY_PRIVATE, n.notification.contentIntent)
+            }.sortedByDescending { it.time }
+        }.getOrDefault(emptyList())
+        Home.ui.post { counts = c; notes = l }
     }
 
     companion object {
         var counts by mutableStateOf<Map<String, Int>>(emptyMap()); private set
+        var notes by mutableStateOf<List<Note>>(emptyList()); private set
+        @Volatile var now: Badges? = null; private set
         val component get() = ComponentName(Home.app, Badges::class.java)
         val allowed get() = Home.app.getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(component)
         /** For an app key, such as "com.pkg/.Main" or "com.pkg/.Main#10". */
-        fun of(app: String) = if (Home.settings.badges) counts[app.substringBefore('/') + if ('#' in app) "#" + app.substringAfter('#') else ""] ?: 0 else 0
+        fun of(app: String) = if (Home.settings.badges) counts[owner(app)] ?: 0 else 0
+        fun owner(app: String) = app.substringBefore('/') + if ('#' in app) "#" + app.substringAfter('#') else ""
     }
 }

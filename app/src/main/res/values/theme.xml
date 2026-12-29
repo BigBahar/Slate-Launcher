@@ -7,5 +7,26 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+        <item name="android:windowAnimationStyle">@style/Windows</item>
+    </style>
+    <!-- Android's own way between an app and the home screen would run beside Slate's. -->
+    <style name="Windows" parent="android:Animation.Activity">
+        <item name="android:wallpaperOpenEnterAnimation">@anim/stay</item>
+        <item name="android:wallpaperOpenExitAnimation">@anim/app_out</item>
+        <item name="android:wallpaperCloseEnterAnimation">@anim/app_in</item>
+        <item name="android:wallpaperCloseExitAnimation">@anim/stay</item>
+        <item name="android:taskToFrontEnterAnimation">@anim/stay</item>
+        <item name="android:taskToFrontExitAnimation">@anim/app_out</item>
+        <item name="android:taskToBackEnterAnimation">@anim/stay</item>
+        <item name="android:taskToBackExitAnimation">@anim/app_out</item>
+        <item name="android:taskCloseEnterAnimation">@anim/stay</item>
+        <item name="android:taskCloseExitAnimation">@anim/app_out</item>
+        <item name="android:activityCloseEnterAnimation">@anim/stay</item>
+        <item name="android:activityCloseExitAnimation">@anim/app_out</item>
+    </style>
+    <style name="Theme.Slate.Lock">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
     </style>
 </resources>
